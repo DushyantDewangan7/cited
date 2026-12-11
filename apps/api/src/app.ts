@@ -3,10 +3,12 @@ import express, { type Express } from 'express';
 import type { Answerer } from './ai/answer';
 import type { Embedder } from './ai/embeddings';
 import type { QueryRewriter } from './ai/rewrite';
+import { authRouter } from './auth/routes';
 import type { Config } from './config';
 import type { Db } from './db/client';
 import type { FileStore } from './files/store';
 import { errorHandler, notFound } from './http/errors';
+import { originCheck } from './http/origin';
 
 export type AppDeps = {
   config: Config;
@@ -29,12 +31,15 @@ export function createApp(deps: AppDeps): Express {
   const app = express();
   app.disable('x-powered-by');
   app.set('trust proxy', trustProxy(deps.config.TRUST_PROXY));
+  app.use(originCheck(deps.config.APP_ORIGIN));
   app.use(express.json({ limit: '100kb' }));
 
   app.get('/health', async (_req, res) => {
     await deps.db.execute(sql`select 1`);
     res.json({ ok: true, db: true });
   });
+
+  app.use('/auth', authRouter(deps));
 
   app.use(notFound);
   app.use(errorHandler);

@@ -51,3 +51,14 @@ caught these. Each became a rule in `CLAUDE.md`.
   windows drop. The browser now talks only to the web origin. CLAUDE.md rule 10.
 - An HNSW index filtered by user returns fewer than k rows for small tenants (pgvector filters
   after the index scan). v1 uses exact search over the user's own rows.
+
+## 2026-12-11: smaller slips caught by tests during the build
+
+- **`cookie` v2 API.** The AI wrote `import { parse } from 'cookie'`, the long-standing API. The
+  installed v2 renamed it `parseCookie`. Typecheck didn't flag it (the import resolved to
+  `undefined` under the test transform); the sign-out test returned 500 and the logged error
+  named the call. Lesson: after installing a dependency, check its current exports rather than
+  writing from memory.
+- **Drizzle wraps driver errors.** A test expected the row-level-security message on the thrown
+  error; Drizzle 0.45 puts Postgres' message on `error.cause`. The behaviour was right, the test's
+  reading of it was wrong; the test now asserts on the cause.
