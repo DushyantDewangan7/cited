@@ -34,6 +34,8 @@ type Result = {
   model: string | null;
   firstTextMs: number | null;
   totalMs: number;
+  /** Cosine similarity of the closest passage: what the refusal gate reads. */
+  topSimilarity: number | null;
   answer: string;
 };
 
@@ -113,6 +115,7 @@ async function ask(session: Session, q: Question): Promise<Result> {
   const started = Date.now();
   let firstTextMs: number | null = null;
   let message: MessageDto | null = null;
+  let topSimilarity: number | null = null;
   const res = await session.call(`/chats/${chat.id}/messages`, {
     method: 'POST',
     headers: { 'content-type': 'application/json', accept: 'text/event-stream' },
@@ -122,6 +125,10 @@ async function ask(session: Session, q: Question): Promise<Result> {
   for await (const event of parseSse<ChatEvent>(res.body)) {
     if (event.type === 'text' && firstTextMs === null) firstTextMs = Date.now() - started;
     if (event.type === 'done') message = event.message;
+    if (event.type === 'sources' || event.type === 'refusal') {
+      const best = Math.max(...event.passages.map((p) => p.similarity));
+      if (Number.isFinite(best)) topSimilarity = best;
+    }
   }
   const totalMs = Date.now() - started;
   const status = message?.status ?? 'no_answer';
@@ -146,6 +153,7 @@ async function ask(session: Session, q: Question): Promise<Result> {
     model: message?.model ?? null,
     firstTextMs,
     totalMs,
+    topSimilarity,
     answer: content.replace(/\s+/g, ' ').slice(0, 160),
   };
 }
@@ -182,7 +190,8 @@ async function main(): Promise<void> {
     console.log(
       `${result.correct ? 'PASS' : 'FAIL'} ${q.id} [${q.kind}] ${result.status}` +
         `${result.pageHit === false ? ', wrong page' : ''}${result.flagged ? ', flagged' : ''}` +
-        ` ${result.totalMs} ms ${result.model ?? ''}\n     ${result.answer}`,
+        ` ${result.totalMs} ms, similarity ${result.topSimilarity?.toFixed(3) ?? '-'}` +
+        ` ${result.model ?? ''}\n     ${result.answer}`,
     );
   }
 
