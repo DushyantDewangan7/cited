@@ -1,11 +1,12 @@
 import type { Express } from 'express';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createHashEmbedder, type Embedder } from '../src/ai/embeddings';
 import { createDiskStore } from '../src/files/store';
 import { type PageTranscriber, TranscriptionError } from '../src/ingest/transcribe';
 import { processNextJob } from '../src/ingest/worker';
+import { log } from '../src/lib/log';
 import { fakeTranscriber } from './fakes';
-import { makeBlankPdf, makePdf, makeScanPdf, makeTablePdf, signedIn } from './fixtures';
+import { joinPdfs, makeBlankPdf, makePdf, makeScanPdf, makeTablePdf, signedIn } from './fixtures';
 import { makeApp, ownerQuery, resetDb, testConfig } from './helpers';
 
 async function setup(
@@ -232,6 +233,161 @@ describe('ingest pipeline', () => {
     expect(reader.calls).toHaveLength(3);
     const cached = await ownerQuery().query('select count(*)::int as n from page_transcripts');
     expect(cached.rows).toEqual([{ n: 3 }]);
+  });
+
+  it('tries a stamped scan again later when the reader was too busy, indexing no stamps', async () => {
+    const reader = fakeTranscriber(() => new TranscriptionError(true));
+    const { app, deps } = await setup({ transcriber: reader });
+    const { agent } = await signedIn(app, 'a@example.com');
+    const { document } = await upload(app, agent, await makeScanPdf(3, 'CONFIDENTIAL'), 's.pdf');
+    await processNextJob(deps, 'w');
+    const jobs = await ownerQuery().query('select status, last_error from jobs');
+    expect(jobs.rows).toEqual([{ status: 'queued', last_error: 'transcription_failed' }]);
+    expect((await agent.get(`/documents/${document.id}`)).body.latestVersion.status).toBe('queued');
+    expect(await passages()).toEqual([]);
+  });
+
+  it('on the last attempt, indexes what it read and lists the busy pages to read again', async () => {
+    const reader = fakeTranscriber(() => new TranscriptionError(true));
+    const { app, deps } = await setup({ transcriber: reader });
+    const { agent } = await signedIn(app, 'a@example.com');
+    const pdf = await joinPdfs(
+      await makePdf([['Section 4 Flood', 'The flood deductible is 2,500 per claim.']]),
+      await makeScanPdf(2, 'CONFIDENTIAL'),
+    );
+    const { document, version } = await upload(app, agent, pdf, 'mixed.pdf');
+    await ownerQuery().query('update jobs set attempts = 2');
+    await processNextJob(deps, 'w');
+
+    const detail = await agent.get(`/documents/${document.id}`);
+    expect(detail.body.currentVersion).toMatchObject({ id: version.id, status: 'ready' });
+    expect(detail.body.currentVersion.parseReport).toMatchObject({
+      textPages: 1,
+      transcribedPages: 0,
+      skippedPages: [2, 3],
+      busyPages: [2, 3],
+      unreadablePages: [],
+    });
+    const text = (await passages()).map((p) => p.content).join('\n');
+    expect(text).toContain('The flood deductible is 2,500 per claim.');
+    expect(text).not.toContain('CONFIDENTIAL');
+  });
+
+  it('reads the busy pages again on request, keeping the answers that cite the version', async () => {
+    let busy = true;
+    const reader = fakeTranscriber(() =>
+      busy ? new TranscriptionError(true) : 'Theft cover applies to sheds up to 1,000.',
+    );
+    const { app, deps } = await setup({ transcriber: reader });
+    const { agent } = await signedIn(app, 'a@example.com');
+    const pdf = await joinPdfs(
+      await makePdf([['The flood deductible is 2,500 per claim.']]),
+      await makeScanPdf(1),
+    );
+    const { document, version } = await upload(app, agent, pdf, 'mixed.pdf');
+    await ownerQuery().query('update jobs set attempts = 2');
+    await processNextJob(deps, 'w');
+    const retry = `/documents/${document.id}/versions/${version.id}/retry`;
+
+    // A version with nothing left to read can't be retried.
+    busy = false;
+    const chunk = (await ownerQuery().query('select id from chunks')).rows[0] as { id: string };
+    await ownerQuery().query(
+      `insert into chats (id, user_id, title) select gen_random_uuid(), user_id, 'c' from documents`,
+    );
+    await ownerQuery().query(`
+      insert into messages (id, user_id, chat_id, role, content, status, model)
+      select gen_random_uuid(), c.user_id, c.id, 'assistant', 'The flood deductible is 2,500 per claim.', 'answered', 'fake'
+      from chats c`);
+    await ownerQuery().query(
+      `insert into citations (user_id, message_id, n, document_id, version_id, chunk_id, page_start, page_end, cited_text)
+       select m.user_id, m.id, 1, $1, $2, $3, 1, 1, 'The flood deductible is 2,500 per claim.' from messages m`,
+      [document.id, version.id, chunk.id],
+    );
+
+    expect((await agent.post(retry)).status).toBe(202);
+    await processNextJob(deps, 'w');
+
+    const detail = await agent.get(`/documents/${document.id}`);
+    expect(detail.body.currentVersion.parseReport).toMatchObject({
+      transcribedPages: 1,
+      skippedPages: [],
+      busyPages: [],
+    });
+    const text = (await passages()).map((p) => p.content).join('\n');
+    expect(text).toContain('Theft cover applies to sheds up to 1,000.');
+    const kept = await ownerQuery().query('select cited_text, chunk_id from citations');
+    expect(kept.rows).toEqual([
+      { cited_text: 'The flood deductible is 2,500 per claim.', chunk_id: null },
+    ]);
+    expect((await agent.post(retry)).status).toBe(409);
+  });
+
+  it('lists a scanned page the reader cannot read as unreadable, and logs why', async () => {
+    const warn = vi.spyOn(log, 'warn');
+    const reader = fakeTranscriber(() => new TranscriptionError(false));
+    const { app, deps } = await setup({ transcriber: reader });
+    const { agent } = await signedIn(app, 'a@example.com');
+    const pdf = await joinPdfs(
+      await makePdf([['The flood deductible is 2,500 per claim.']]),
+      await makeScanPdf(1, 'CONFIDENTIAL'),
+    );
+    const { document } = await upload(app, agent, pdf, 'mixed.pdf');
+    await processNextJob(deps, 'w');
+    const detail = await agent.get(`/documents/${document.id}`);
+    expect(detail.body.currentVersion.parseReport).toMatchObject({
+      textPages: 1,
+      unreadablePages: [2],
+      skippedPages: [],
+    });
+    expect((await passages()).map((p) => p.content).join('\n')).not.toContain('CONFIDENTIAL');
+    expect(warn).toHaveBeenCalledWith(
+      'transcribe_failed',
+      expect.objectContaining({ pageNo: 2, transient: false }),
+    );
+    warn.mockRestore();
+  });
+
+  it("keeps a captioned page's own text when the transcript loses its figures", async () => {
+    const caption = 'Figure 3. Claims paid in 2025 came to 4,320 across all regional offices';
+    const { app, deps } = await setup({
+      transcriber: fakeTranscriber(() => 'Figure 3. Claims paid across all regional offices.'),
+    });
+    const { agent } = await signedIn(app, 'a@example.com');
+    await upload(app, agent, await makeScanPdf(1, caption), 'figure.pdf');
+    await processNextJob(deps, 'w');
+    const text = (await passages()).map((p) => p.content).join('\n');
+    expect(text).toContain('4,320');
+  });
+
+  it('stops reading a document that is deleted while it is being read', async () => {
+    let onFirstCall: () => Promise<unknown> = async () => undefined;
+    const reader = fakeTranscriber(() => 'Page text.');
+    // Deletes the document during the first page's transcription, then answers.
+    const deletesMidway: PageTranscriber = {
+      async transcribe(pdf) {
+        const out = await reader.transcribe(pdf);
+        if (reader.calls.length === 1) await onFirstCall();
+        return out;
+      },
+    };
+    const { app, deps } = await setup({
+      transcriber: deletesMidway,
+      config: { TRANSCRIBE_CONCURRENCY: '1' },
+    });
+    const { agent } = await signedIn(app, 'a@example.com');
+    const { document } = await upload(app, agent, await makeScanPdf(4), 'scan.pdf');
+    let deleted = 0;
+    onFirstCall = async () => {
+      deleted = (await agent.delete(`/documents/${document.id}`)).status;
+    };
+    expect(await processNextJob(deps, 'w')).toBe(true);
+    expect(deleted).toBe(200);
+    expect(reader.calls).toHaveLength(1);
+    const left = await ownerQuery().query(
+      'select (select count(*)::int from chunks) + (select count(*)::int from document_versions) + (select count(*)::int from page_transcripts) + (select count(*)::int from jobs) as n',
+    );
+    expect(left.rows).toEqual([{ n: 0 }]);
   });
 
   it('fails a damaged file at once and keeps processing the next job', async () => {

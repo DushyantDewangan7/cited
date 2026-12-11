@@ -57,8 +57,10 @@ export type ParseReport = {
   transcribedPages: number;
   /** Pages with no readable text (1-based). */
   unreadablePages: number[];
-  /** Pages not processed because a per-document cap was reached (1-based). */
+  /** Scanned pages not read (1-based): past the per-document cap, or the service was busy. */
   skippedPages: number[];
+  /** The skipped pages that went unread only because the service was busy; can be read again. */
+  busyPages?: number[];
   tables: number;
   chunks: number;
 };
@@ -77,6 +79,8 @@ export type DocumentVersionDto = {
   filename: string;
   mimeType: string;
   sizeBytes: number;
+  /** SHA-256 of the file, so the browser can spot a re-upload of the same file before sending it. */
+  sha256: string;
   status: VersionStatus;
   progress: { done: number; total: number } | null;
   /** An error code; see ingestErrorMessage(). */

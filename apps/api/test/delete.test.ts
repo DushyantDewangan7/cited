@@ -8,12 +8,15 @@ import type { Llm } from '../src/ai/llm';
 import { createRewriter } from '../src/ai/rewrite';
 import { createDiskStore, type FileStore } from '../src/files/store';
 import { sweepFiles } from '../src/files/sweeper';
+import type { PageTranscriber } from '../src/ingest/transcribe';
 import { processNextJob } from '../src/ingest/worker';
-import { ask, fakeLlm } from './fakes';
-import { makePdf, PASSWORD, signedIn } from './fixtures';
+import { ask, fakeLlm, fakeTranscriber } from './fakes';
+import { makePdf, makeScanPdf, PASSWORD, signedIn } from './fixtures';
 import { makeApp, ownerQuery, resetDb, testConfig } from './helpers';
 
-async function setup(opts: { llm?: Llm; store?: (disk: FileStore) => FileStore } = {}) {
+async function setup(
+  opts: { llm?: Llm; store?: (disk: FileStore) => FileStore; transcriber?: PageTranscriber } = {},
+) {
   const llm = opts.llm ?? fakeLlm(() => 'The flood deductible is 5,000 per claim [1].');
   const config = testConfig();
   const disk = createDiskStore(config.FILES_DIR);
@@ -23,6 +26,7 @@ async function setup(opts: { llm?: Llm; store?: (disk: FileStore) => FileStore }
     embedder: createHashEmbedder(),
     answerer: createAnswerer(llm),
     rewriter: createRewriter(llm),
+    transcriber: opts.transcriber ?? null,
   });
   return { app, deps, filesDir: config.FILES_DIR };
 }
@@ -154,6 +158,46 @@ describe('deleting a document', () => {
     });
     const history = (await agent.get(`/chats/${chat}/messages`)).body as MessageDto[];
     expect(history[1]?.content).toBe(REDACTED_ANSWER);
+  });
+
+  it('removes the transcripts cached for its scanned pages', async () => {
+    const { app, deps } = await setup({
+      transcriber: fakeTranscriber(() => 'Flood damage is covered up to 2,500 per claim.'),
+    });
+    const { agent } = await signedIn(app, 'a@example.com');
+    const res = await agent.post('/documents').attach('file', await makeScanPdf(2), 'scan.pdf');
+    await processNextJob(deps, 'w');
+    expect(await count('select count(*)::int as n from page_transcripts', [])).toBe(2);
+    expect((await agent.delete(`/documents/${res.body.document.id}`)).status).toBe(200);
+    expect(await count('select count(*)::int as n from page_transcripts', [])).toBe(0);
+  });
+
+  it('redacts an answer drawn from two documents whole, dropping every citation', async () => {
+    const llm = fakeLlm((req) => {
+      const flood = /<passage n="(\d+)"[^>]*>\n[^<]*flood deductible/.exec(req.prompt)?.[1];
+      const form = /<passage n="(\d+)"[^>]*>\n[^<]*claims form/.exec(req.prompt)?.[1];
+      return `The flood deductible is 2,500 per claim [${flood}]. Send the claims form to the office [${form}].`;
+    });
+    const { app, deps } = await setup({ llm });
+    const { agent } = await signedIn(app, 'a@example.com');
+    const policy = await uploadReady(
+      agent,
+      deps,
+      ['The flood deductible is 2,500 per claim.'],
+      'Policy.pdf',
+    );
+    await uploadReady(agent, deps, ['Send the claims form to the office.'], 'Form.pdf');
+    const chat = (await agent.post('/chats').send({})).body.id as string;
+    const answer = await ask(agent, chat, {
+      content: 'What is the flood deductible, and where does the claims form go?',
+    });
+    expect(done(answer.events)?.citations).toHaveLength(2);
+
+    const res = await agent.delete(`/documents/${policy.documentId}`);
+    expect(res.body.answersRedacted).toBe(1);
+    const history = (await agent.get(`/chats/${chat}/messages`)).body as MessageDto[];
+    expect(history[1]).toMatchObject({ status: 'redacted', citations: [] });
+    expect(await count('select count(*)::int as n from citations', [])).toBe(0);
   });
 
   it('retries removing a file the disk refused to delete', async () => {

@@ -43,6 +43,7 @@ export function DocumentsPanel({
 }) {
   const input = useRef<HTMLInputElement>(null);
   const versionInput = useRef<HTMLInputElement>(null);
+  const busyUploading = useRef(false);
   const [versionOf, setVersionOf] = useState<DocumentDto | null>(null);
   const [prompt, setPrompt] = useState<VersionPrompt | null>(null);
   const [uploading, setUploading] = useState<Uploading | null>(null);
@@ -62,11 +63,25 @@ export function DocumentsPanel({
       onDeleted(toDelete.id);
       setToDelete(null);
       await refresh();
-    } catch {
-      toast.error(`${toDelete.title} wasn't deleted. Try again.`);
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 404) {
+        // Deleted already, in another tab or window.
+        onDeleted(toDelete.id);
+        setToDelete(null);
+        toast.info(`${toDelete.title} was already deleted.`);
+        await refresh();
+      } else {
+        toast.error(`${toDelete.title} wasn't deleted. Try again.`);
+      }
     } finally {
       setDeleting(false);
     }
+  }
+
+  /** The file's SHA-256, to spot a re-upload of a file that is already here. */
+  async function sha256(file: File): Promise<string> {
+    const digest = await crypto.subtle.digest('SHA-256', await file.arrayBuffer());
+    return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('');
   }
 
   /** Asks whether a file named like an existing document is a new version of it. */
@@ -84,10 +99,33 @@ export function DocumentsPanel({
   }
 
   async function upload(files: File[], target?: DocumentDto) {
+    // One batch at a time: a second drop while a prompt or an upload is open would lose its place.
+    if (busyUploading.current) {
+      toast.info('Finish the current upload first.');
+      return;
+    }
+    busyUploading.current = true;
+    try {
+      await uploadAll(files, target);
+    } finally {
+      busyUploading.current = false;
+    }
+  }
+
+  async function uploadAll(files: File[], target?: DocumentDto) {
     for (const file of files) {
       const problem = checkFile(file);
       if (problem) {
         toast.error(problem);
+        continue;
+      }
+      const hash = await sha256(file).catch(() => null);
+      const same = docs?.find((d) =>
+        [d.currentVersion?.sha256, d.latestVersion.sha256].includes(hash ?? undefined),
+      );
+      if (hash && same) {
+        toast.info(`Already uploaded as ${same.title}.`);
+        onSelect(same.id);
         continue;
       }
       let versionTarget = target;
@@ -131,9 +169,9 @@ export function DocumentsPanel({
     setUploading(null);
   }
 
-  async function retry(doc: DocumentDto) {
+  async function retry(doc: DocumentDto, versionId = doc.latestVersion.id) {
     try {
-      await api(`/documents/${doc.id}/versions/${doc.latestVersion.id}/retry`, { method: 'POST' });
+      await api(`/documents/${doc.id}/versions/${versionId}/retry`, { method: 'POST' });
       await refresh();
     } catch {
       toast.error(`Couldn't retry ${doc.title}. Try again in a moment.`);
@@ -270,6 +308,7 @@ export function DocumentsPanel({
                   versionInput.current?.click();
                 }}
                 onDelete={() => setToDelete(doc)}
+                onReadAgain={() => void retry(doc, doc.currentVersion?.id)}
               />
             ))}
           </ul>
@@ -311,7 +350,7 @@ export function DocumentsPanel({
           <AlertDialogHeader>
             <AlertDialogTitle>Delete {toDelete?.title}?</AlertDialogTitle>
             <AlertDialogDescription>
-              This removes every version of it, with its passages and files. Answers that quoted it
+              This removes every version of it, with its passages and files. Answers that drew on it
               will say it was deleted. It can't be undone.
             </AlertDialogDescription>
           </AlertDialogHeader>

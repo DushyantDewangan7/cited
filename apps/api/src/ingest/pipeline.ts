@@ -4,6 +4,7 @@ import type { AppDeps } from '../app';
 import type { Db } from '../db/client';
 import { chunks, documents, documentVersions, jobs, pageTranscripts } from '../db/schema';
 import { type Tx, withUser } from '../db/withUser';
+import { describeError } from '../lib/describeError';
 import { log } from '../lib/log';
 import { chunkDocument, countTables, embeddingInput, overviewText } from './chunk';
 import { parseDocx } from './parse/docx';
@@ -31,6 +32,9 @@ export class LostLockError extends Error {
     super('job lock lost');
   }
 }
+
+/** A job runs at most this many times; the last run indexes what it can instead of retrying. */
+export const MAX_ATTEMPTS = 3;
 
 // Passages per embed() call; the embedder splits further by its own token budget.
 const EMBED_BATCH = 96;
@@ -98,11 +102,15 @@ export async function runIngest(deps: IngestDeps, job: IngestJob): Promise<'done
     throw new IngestError('storage_missing', false, err);
   }
   // Progress doubles as the job's heartbeat: a fresh locked_at stops other workers reclaiming it.
+  // A missing job row means the document was deleted (or the job taken over): stop at once,
+  // so no more of its text goes to a model.
   const progress = async (status: 'transcribing' | 'embedding', done: number, total: number) => {
-    await db
+    const held = await db
       .update(jobs)
       .set({ lockedAt: new Date() })
-      .where(and(eq(jobs.id, job.id), eq(jobs.lockedBy, job.lockedBy)));
+      .where(and(eq(jobs.id, job.id), eq(jobs.lockedBy, job.lockedBy)))
+      .returning({ id: jobs.id });
+    if (held.length === 0) throw new LostLockError();
     await withUser(db, job.userId, (tx) =>
       tx
         .update(documentVersions)
@@ -112,9 +120,8 @@ export async function runIngest(deps: IngestDeps, job: IngestJob): Promise<'done
   };
 
   let parsed = await parseFile(file, target.mimeType, config.MAX_PDF_PAGES);
-  let skippedPages: number[] = [];
-  let failedTransiently = false;
-  if (deps.transcriber && target.mimeType.startsWith('application/pdf')) {
+  let unread = { skipped: [] as number[], busy: [] as number[], unreadable: [] as number[] };
+  if (target.mimeType.startsWith('application/pdf')) {
     const read = await transcribeHardPages({
       file,
       parsed,
@@ -122,18 +129,21 @@ export async function runIngest(deps: IngestDeps, job: IngestJob): Promise<'done
       cache: transcriptCache(db, job.userId, target.documentId),
       cap: config.MAX_TRANSCRIBED_PAGES,
       concurrency: config.TRANSCRIBE_CONCURRENCY,
+      versionId: job.versionId,
       onProgress: (done, total) => progress('transcribing', done, total),
     });
     parsed = { ...parsed, pages: read.pages };
-    skippedPages = read.skipped;
-    failedTransiently = read.failedTransiently;
+    unread = read;
+  }
+  // Scanned pages went unread only because the reading service was busy: try again later, while
+  // attempts remain (pages already read come from the cache). The last attempt indexes what it
+  // has and lists the busy pages, which can be read again from the document's card.
+  if (unread.busy.length > 0 && job.attempts < MAX_ATTEMPTS) {
+    throw new IngestError('transcription_failed', true);
   }
   const drafts = chunkDocument(parsed);
   if (drafts.length === 0) {
-    // Nothing readable yet, but only because the reading service was busy: try again later.
-    throw failedTransiently
-      ? new IngestError('transcription_failed', true)
-      : new IngestError('no_text');
+    throw new IngestError(unread.busy.length > 0 ? 'transcription_failed' : 'no_text');
   }
 
   await progress('embedding', 0, drafts.length);
@@ -153,14 +163,22 @@ export async function runIngest(deps: IngestDeps, job: IngestJob): Promise<'done
     await progress('embedding', Math.min(i + EMBED_BATCH, drafts.length), drafts.length);
   }
 
+  const notRead = new Set([...unread.skipped, ...unread.busy, ...unread.unreadable]);
+  const sorted = (pages: Iterable<number>) => [...new Set(pages)].sort((a, b) => a - b);
   const report: ParseReport = {
     pages: parsed.pageCount,
-    textPages: parsed.pages.filter((p) => p.method === 'text').length,
+    textPages: parsed.pages.filter(
+      (p) => p.method === 'text' && (p.pageNo === null || !notRead.has(p.pageNo)),
+    ).length,
     transcribedPages: parsed.pages.filter((p) => p.method === 'transcribed').length,
-    unreadablePages: parsed.pages
-      .filter((p) => p.method === 'empty' && p.pageNo !== null && !skippedPages.includes(p.pageNo))
-      .map((p) => p.pageNo as number),
-    skippedPages,
+    unreadablePages: sorted([
+      ...unread.unreadable,
+      ...parsed.pages
+        .filter((p) => p.method === 'empty' && p.pageNo !== null && !notRead.has(p.pageNo))
+        .map((p) => p.pageNo as number),
+    ]),
+    skippedPages: sorted([...unread.skipped, ...unread.busy]),
+    busyPages: sorted(unread.busy),
     tables: countTables(parsed),
     chunks: drafts.length,
   };
@@ -199,28 +217,81 @@ export async function runIngest(deps: IngestDeps, job: IngestJob): Promise<'done
     });
   });
 
-  // The overview comes after the switch, so a slow or failed one never holds the document back.
+  // The overview comes after the switch, so a slow or failed one never holds the document back,
+  // and nothing about it can fail the job.
   if (current && deps.describer && !target.summary) {
-    const overview = await deps.describer.describe({
-      title: target.filename,
-      text: overviewText(drafts),
-    });
-    if (overview) {
-      await withUser(db, job.userId, (tx) =>
-        tx
-          .update(documentVersions)
-          .set({
-            summary: overview.summary,
-            topics: overview.topics,
-            suggestedQuestions: overview.questions,
-          })
-          .where(eq(documentVersions.id, target.id)),
-      );
-    } else {
-      log.warn('overview_skipped', { versionId: target.id });
+    try {
+      await describeVersion(deps, job, target, drafts, vectors);
+    } catch (err) {
+      log.warn('overview_failed', { versionId: target.id, ...describeError(err) });
     }
   }
   return 'done';
+}
+
+function cosine(a: number[], b: number[]): number {
+  let dot = 0;
+  let na = 0;
+  let nb = 0;
+  for (let i = 0; i < a.length; i++) {
+    const x = a[i] ?? 0;
+    const y = b[i] ?? 0;
+    dot += x * y;
+    na += x * x;
+    nb += y * y;
+  }
+  return na && nb ? dot / Math.sqrt(na * nb) : 0;
+}
+
+/**
+ * Writes the version's summary, topics and suggested questions. A suggested question is kept
+ * only if one of the document's own passages is close enough to pass the refusal gate, so a
+ * click on it gets an answer, not a refusal.
+ */
+async function describeVersion(
+  deps: IngestDeps,
+  job: IngestJob,
+  target: { id: string; filename: string },
+  drafts: ReturnType<typeof chunkDocument>,
+  vectors: number[][],
+): Promise<void> {
+  const { db, describer, embedder, config } = deps;
+  // A document deleted meanwhile (its job row cascades away) gets no overview: its text goes
+  // to no model after the delete.
+  const [held] = await db
+    .select({ id: jobs.id })
+    .from(jobs)
+    .where(and(eq(jobs.id, job.id), eq(jobs.lockedBy, job.lockedBy)));
+  if (!held || !describer) return;
+  const overview = await describer.describe({
+    title: target.filename,
+    text: overviewText(drafts),
+  });
+  if (!overview) {
+    log.warn('overview_skipped', { versionId: target.id });
+    return;
+  }
+  let questions = overview.questions;
+  if (questions.length > 0) {
+    try {
+      const asked = await embedder.embed(questions, 'query');
+      questions = questions.filter((_, i) =>
+        vectors.some((v) => cosine(asked[i] ?? [], v) >= config.GATE_MIN_SIMILARITY),
+      );
+    } catch (err) {
+      log.warn('overview_questions_unchecked', { versionId: target.id, ...describeError(err) });
+    }
+  }
+  await withUser(db, job.userId, (tx) =>
+    tx
+      .update(documentVersions)
+      .set({
+        summary: overview.summary,
+        topics: overview.topics,
+        suggestedQuestions: questions.slice(0, 4),
+      })
+      .where(eq(documentVersions.id, target.id)),
+  );
 }
 
 /**

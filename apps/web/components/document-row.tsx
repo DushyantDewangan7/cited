@@ -94,6 +94,7 @@ export function DocumentRow({
   onRetry,
   onNewVersion,
   onDelete,
+  onReadAgain,
 }: {
   doc: DocumentDto;
   selected: boolean;
@@ -101,6 +102,8 @@ export function DocumentRow({
   onRetry: () => void;
   onNewVersion: () => void;
   onDelete: () => void;
+  /** Reads again the scanned pages skipped while the reading service was busy. */
+  onReadAgain: () => void;
 }) {
   const [showHistory, setShowHistory] = useState(false);
   const latest = doc.latestVersion;
@@ -109,6 +112,8 @@ export function DocumentRow({
   const report = current?.parseReport;
   const unreadable = report?.unreadablePages.length ?? 0;
   const skipped = report?.skippedPages ?? [];
+  const busy = report?.busyPages ?? [];
+  const overLimit = skipped.filter((p) => !busy.includes(p));
 
   return (
     <li>
@@ -142,16 +147,26 @@ export function DocumentRow({
               <span className="mt-0.5 block text-[0.8rem] text-muted-foreground">
                 {report.pages !== null ? `${plural(report.pages, 'page')}, ` : ''}
                 {plural(report.chunks, 'passage')}
+                {report.tables > 0 && `, ${plural(report.tables, 'table')}`}
                 {report.transcribedPages > 0 && `, ${report.transcribedPages} transcribed`}
                 {unreadable > 0 && `, ${plural(unreadable, 'unreadable page')}`}
               </span>
             ) : null}
-            {!processing && skipped.length > 0 && (
+            {!processing && busy.length > 0 && (
               <span
                 className="mt-0.5 block text-[0.8rem] text-destructive"
-                title={`Pages ${skipped.join(', ')}: the per-document reading limit was reached, or the reading service was busy.`}
+                title={`Pages ${busy.join(', ')}`}
               >
-                {plural(skipped.length, 'scanned page')} not read
+                {plural(busy.length, 'scanned page')} not read yet: the reading service was busy
+              </span>
+            )}
+            {!processing && overLimit.length > 0 && (
+              <span
+                className="mt-0.5 block text-[0.8rem] text-destructive"
+                title={`Pages ${overLimit.join(', ')}`}
+              >
+                {plural(overLimit.length, 'scanned page')} not read: over the per-document reading
+                limit
               </span>
             )}
             {current && current.id !== latest.id && processing && (
@@ -169,6 +184,11 @@ export function DocumentRow({
         {latest.status === 'failed' && (
           <Button variant="outline" size="xs" onClick={onRetry} className="mt-0.5">
             Retry
+          </Button>
+        )}
+        {!processing && latest.status !== 'failed' && busy.length > 0 && (
+          <Button variant="outline" size="xs" onClick={onReadAgain} className="mt-0.5">
+            Read again
           </Button>
         )}
         <DropdownMenu>

@@ -7,6 +7,7 @@ import {
   createGeminiTranscriber,
   extractPage,
   figuresMatch,
+  keepsFigures,
   TranscriptionError,
 } from '../src/ingest/transcribe';
 import { makePdf } from './fixtures';
@@ -44,6 +45,71 @@ describe('figuresMatch', () => {
 
   it('rejects a transcript that leaves figures out', () => {
     expect(figuresMatch('| Online | 4,320 |', layer)).toBe(false);
+  });
+});
+
+describe('figuresMatch, row by row', () => {
+  const layer = [
+    'Segment results',
+    'Channel 2025 2024 Change',
+    'Online 4,320 2,960 46%',
+    'Retail 1,210 1,380 -12%',
+    'Wholesale 880 910 -3%',
+    'Marine 610 590 3%',
+    'Export 1,050 990 6%',
+    'Other 75 80 -6%',
+  ].join('\n');
+  const row = (cells: string[]) => `| ${cells.join(' | ')} |`;
+  const table = (rows: string[][]) =>
+    [
+      row(['Channel', '2025', '2024', 'Change']),
+      '| --- | --- | --- | --- |',
+      ...rows.map(row),
+    ].join('\n');
+  const ROWS = [
+    ['Online', '4,320', '2,960', '46%'],
+    ['Retail', '1,210', '1,380', '-12%'],
+    ['Wholesale', '880', '910', '-3%'],
+    ['Marine', '610', '590', '3%'],
+    ['Export', '1,050', '990', '6%'],
+    ['Other', '75', '80', '-6%'],
+  ];
+
+  it('accepts a faithful table', () => {
+    expect(figuresMatch(`Segment results\n\n${table(ROWS)}`, layer)).toBe(true);
+  });
+
+  it('rejects rows whose figures were swapped between labels', () => {
+    const swapped = ROWS.map((r) => [...r]);
+    swapped[0] = ['Online', '1,210', '1,380', '-12%'];
+    swapped[1] = ['Retail', '4,320', '2,960', '46%'];
+    expect(figuresMatch(table(swapped), layer)).toBe(false);
+  });
+
+  it('rejects a short figure misread as one that hides inside a longer figure', () => {
+    const misread = ROWS.map((r) => [...r]);
+    misread[0] = ['Online', '4,320', '2,960', '21%'];
+    expect(figuresMatch(table(misread), layer)).toBe(false);
+  });
+
+  it('accepts a row whose label wraps onto another line of the page', () => {
+    const wrapped = 'Cost of revenue\n(excluding depreciation) 19,604 17,233';
+    const transcript =
+      '| Item | 2025 | 2024 |\n| --- | --- | --- |\n| Cost of revenue (excluding depreciation) | 19,604 | 17,233 |';
+    expect(figuresMatch(transcript, `Item 2025 2024\n${wrapped}`)).toBe(true);
+  });
+
+  it('rejoins a figure the page split after its thousands separator', () => {
+    const transcript = '| Revenue | 1,234 | 5,678 |';
+    expect(figuresMatch(transcript, 'Revenue 1, 234 5,678')).toBe(true);
+  });
+});
+
+describe('keepsFigures', () => {
+  it('needs every figure of the page text to survive in the transcript', () => {
+    const caption = 'Figure 3. Claims paid in 2025 came to 4,320 across all regional offices';
+    expect(keepsFigures(`${caption}\n\n| Region | Claims |`, caption)).toBe(true);
+    expect(keepsFigures('Figure 3. Claims paid across all regional offices.', caption)).toBe(false);
   });
 });
 

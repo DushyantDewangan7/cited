@@ -3,6 +3,7 @@ import type { GoogleGenAI } from '@google/genai';
 import { PDFDocument } from 'pdf-lib';
 import { retryDelayMs } from '../ai/embeddings';
 import { minimalThinking } from '../ai/llm';
+import { log } from '../lib/log';
 import { chooseHardPages, type HardPage, type PageInk, pageInk } from './triage';
 import type { ParsedDoc, ParsedPage } from './types';
 
@@ -44,17 +45,64 @@ export function cleanTranscript(raw: string): string {
 
 const FIGURE = /\d[\d,.]*\d|\d/g;
 
+/** "1, 234", a figure the PDF's spacing split after its separator, back to "1,234". */
+const rejoin = (text: string) => text.replace(/(\d),\s+(\d{3})(?!\d)/g, '$1,$2');
+const figuresIn = (text: string) => rejoin(text).match(FIGURE) ?? [];
+const wordsIn = (text: string) => new Set(text.toLowerCase().match(/\p{L}{3,}/gu) ?? []);
+
+/** Takes each item out of `pool` once; returns how many items weren't there. */
+function missingFrom(pool: string[], items: string[]): number {
+  const left = new Map<string, number>();
+  for (const f of pool) left.set(f, (left.get(f) ?? 0) + 1);
+  let missing = 0;
+  for (const f of items) {
+    const n = left.get(f) ?? 0;
+    if (n > 0) left.set(f, n - 1);
+    else missing++;
+  }
+  return missing;
+}
+
 /**
- * Whether a transcript of a page with a text layer kept its figures: every figure it writes
- * occurs in the page's own text, and at most a tenth of the page's figures are missing from it.
- * Digits in the text layer are exact; a model reading the page image can misread them.
+ * Whether a transcript of a page with a text layer kept its figures, which in the text layer are
+ * exact while a model reading the page image can misread them. Every table row must reproduce
+ * one line of the page: the same figures in the same order, sharing a word of its label, so a
+ * misread figure or a row swapped onto another label fails. Every other figure must be one of
+ * the page's figures, whole. At most a tenth of the page's figures may be missing (page numbers,
+ * footers).
  */
 export function figuresMatch(transcript: string, textLayer: string): boolean {
-  const layer = textLayer.replace(/\s+/g, '');
-  const written = transcript.replace(/\s+/g, '');
-  if ((transcript.match(FIGURE) ?? []).some((f) => !layer.includes(f))) return false;
-  const source = textLayer.match(FIGURE) ?? [];
-  return source.filter((f) => !written.includes(f)).length <= source.length * 0.1;
+  const lines = rejoin(textLayer)
+    .split('\n')
+    .map((line) => ({ figures: figuresIn(line).join(' '), words: wordsIn(line) }));
+  const pageFigures = figuresIn(textLayer);
+  const known = new Set(pageFigures);
+  const written: string[] = [];
+  for (const raw of transcript.split('\n')) {
+    const line = raw.trim();
+    const found = figuresIn(line);
+    if (found.length === 0) continue;
+    written.push(...found);
+    if (line.startsWith('|')) {
+      const key = found.join(' ');
+      const label = wordsIn(line);
+      const matches = lines.some(
+        (l) => l.figures === key && (label.size === 0 || [...label].some((w) => l.words.has(w))),
+      );
+      if (!matches) return false;
+    } else if (found.some((f) => !known.has(f))) {
+      return false;
+    }
+  }
+  return missingFrom(written, pageFigures) <= pageFigures.length * 0.1;
+}
+
+/**
+ * Whether every figure printed in a page's own text survives in its transcript. Used for scans
+ * that also carry real text (a caption): the image adds text, but must not lose the figures.
+ */
+export function keepsFigures(transcript: string, textLayer: string): boolean {
+  return missingFrom(figuresIn(transcript), figuresIn(textLayer)) === 0;
 }
 
 /** Cuts one page (0-based) out as a PDF of its own. Same page, same bytes: safe to hash. */
@@ -164,45 +212,59 @@ export interface TranscriptCache {
 
 export type TranscribeResult = {
   pages: ParsedPage[];
-  /** Scanned pages that weren't read: past the cap, or the service stayed unavailable. */
+  /** Scanned pages not read because the per-document cap was reached. */
   skipped: number[];
-  /** Some page went unread only because the service was busy; a later retry could read it. */
-  failedTransiently: boolean;
+  /** Scanned pages not read because the reading service was busy; reading again may work. */
+  busy: number[];
+  /** Scanned pages that could not be read: the model failed on them, or nothing could read them. */
+  unreadable: number[];
 };
 
 const letters = (text: string) => text.match(/[\p{L}\p{N}]/gu)?.length ?? 0;
 const MAX_PAGE_BYTES = 15 * 1024 * 1024;
 // After this many pages in a row fail for temporary reasons, stop asking for now.
 const GIVE_UP_AFTER = 3;
+// A scan with less text than this has only a stamp ("CONFIDENTIAL 3"); with more, real text.
+const STAMP_LETTERS = 40;
+
+/** A scanned page that wasn't read: a stamp alone is no content, so it isn't indexed. */
+function leaveUnread(page: ParsedPage): void {
+  if (letters(page.markdown) < STAMP_LETTERS) {
+    page.markdown = '';
+    page.method = 'empty';
+  }
+}
 
 /**
- * Replaces the text of scanned and table pages with transcripts. Table pages keep their own
- * text unless the transcript passes figuresMatch(); a page that can't be transcribed keeps
- * whatever text it had. Never throws for a single page.
+ * Reads scanned and table pages with the transcriber. A table page keeps its own text unless the
+ * transcript passes figuresMatch(). A scan's transcript replaces its text layer (a stamp at
+ * most; real text must keep its figures). A scan that can't be read is reported as skipped,
+ * busy or unreadable and contributes no stamp text. With no transcriber, or a file whose pages
+ * can't be cut out, scans are unreadable. Throws only when onProgress does (the job was lost or
+ * the document deleted), after the reads in flight finish; no new page is started after that.
  */
 export async function transcribeHardPages(input: {
   file: Buffer;
   parsed: ParsedDoc;
-  transcriber: PageTranscriber;
+  transcriber: PageTranscriber | null;
   cache: TranscriptCache;
   cap: number;
   concurrency: number;
+  /** For logs only. */
+  versionId: string;
   onProgress: (done: number, total: number) => Promise<void>;
 }): Promise<TranscribeResult> {
   const pages = input.parsed.pages.map((p) => ({ ...p }));
-  const unchanged: TranscribeResult = { pages, skipped: [], failedTransiently: false };
+  const result: TranscribeResult = { pages, skipped: [], busy: [], unreadable: [] };
   // Most PDFs have no candidate at all; don't load the file a second time for them.
-  if (!pages.some((p) => p.layout === 'table' || letters(p.markdown) < 200)) return unchanged;
+  if (!pages.some((p) => p.layout === 'table' || letters(p.markdown) < 200)) return result;
 
   let src: PDFDocument;
   try {
     src = await PDFDocument.load(input.file, { ignoreEncryption: true, updateMetadata: false });
   } catch {
-    return unchanged;
+    return result;
   }
-  // Pages cut from an encrypted file stay encrypted and unreadable on their own.
-  if (src.isEncrypted) return unchanged;
-
   const inkCache = new Map<number, PageInk>();
   const ink = (pageNo: number) => {
     let found = inkCache.get(pageNo);
@@ -213,62 +275,117 @@ export async function transcribeHardPages(input: {
     return found;
   };
   const { chosen, skipped } = chooseHardPages(pages, ink, input.cap);
-  if (chosen.length === 0) return { pages, skipped, failedTransiently: false };
+  const pageOf = (pageNo: number) => pages.find((p) => p.pageNo === pageNo);
+  for (const pageNo of skipped) {
+    const page = pageOf(pageNo);
+    if (page) leaveUnread(page);
+  }
+  result.skipped = skipped;
 
-  let failedTransiently = false;
+  const scans = chosen.filter((h) => h.need === 'scan');
+  // Pages cut from an encrypted file stay encrypted, so nothing could read them on their own.
+  const transcriber = src.isEncrypted ? null : input.transcriber;
+  if (!transcriber) {
+    for (const hard of scans) {
+      const page = pageOf(hard.pageNo);
+      if (page) leaveUnread(page);
+      result.unreadable.push(hard.pageNo);
+    }
+    result.unreadable.sort((a, b) => a - b);
+    return result;
+  }
+  if (chosen.length === 0) return result;
+
   let busyStreak = 0;
+  let stopped = false;
   let next = 0;
   let done = 0;
   await input.onProgress(0, chosen.length);
 
+  const fail = (hard: HardPage, page: ParsedPage, transient: boolean, reason: string) => {
+    log.warn('transcribe_failed', {
+      versionId: input.versionId,
+      pageNo: hard.pageNo,
+      need: hard.need,
+      transient,
+      reason,
+    });
+    if (hard.need !== 'scan') return; // a table page keeps its own text
+    leaveUnread(page);
+    (transient ? result.busy : result.unreadable).push(hard.pageNo);
+  };
+
   const read = async (hard: HardPage): Promise<void> => {
-    const page = pages.find((p) => p.pageNo === hard.pageNo);
+    const page = pageOf(hard.pageNo);
     if (!page) return;
     let transcript: string | null;
     try {
       const bytes = await extractPage(src, hard.pageNo - 1);
-      if (bytes.length > MAX_PAGE_BYTES) return;
+      if (bytes.length > MAX_PAGE_BYTES) {
+        fail(hard, page, false, 'page_too_large');
+        return;
+      }
       const hash = createHash('sha256').update(PROMPT_VERSION).update(bytes).digest('hex');
       transcript = await input.cache.get(hash);
       if (transcript === null) {
-        const result = await input.transcriber.transcribe(bytes);
-        transcript = result.markdown;
-        await input.cache.put(hash, result.markdown, result.model);
+        const read = await transcriber.transcribe(bytes);
+        transcript = read.markdown;
+        await input.cache.put(hash, read.markdown, read.model);
       }
       busyStreak = 0;
     } catch (err) {
-      if (err instanceof TranscriptionError && err.transient) {
-        busyStreak++;
-        failedTransiently = true;
-        if (hard.need === 'scan') skipped.push(hard.pageNo);
-      }
+      const transient = err instanceof TranscriptionError && err.transient;
+      if (transient) busyStreak++;
+      const cause = err instanceof TranscriptionError ? err.cause : err;
+      const status = (cause as { status?: number } | undefined)?.status;
+      fail(
+        hard,
+        page,
+        transient,
+        `${(cause as Error | undefined)?.name ?? 'Error'}${status ? ` ${status}` : ''}`,
+      );
       return;
     }
     if (hard.need === 'table') {
-      if (!transcript || !figuresMatch(transcript, page.markdown)) return;
+      if (transcript && figuresMatch(transcript, page.markdown)) {
+        page.markdown = transcript;
+        page.method = 'transcribed';
+      }
+      return;
     }
-    // A scan's transcript replaces whatever stamp its text layer had, even when it's empty.
+    // A scan with real text of its own keeps it unless the transcript keeps its figures.
+    if (letters(page.markdown) >= STAMP_LETTERS && !keepsFigures(transcript, page.markdown)) return;
     page.markdown = transcript;
     page.method = transcript ? 'transcribed' : 'empty';
   };
 
   const worker = async () => {
-    while (next < chosen.length && busyStreak < GIVE_UP_AFTER) {
+    while (!stopped && next < chosen.length && busyStreak < GIVE_UP_AFTER) {
       const hard = chosen[next++];
       if (!hard) break;
       await read(hard);
       done++;
-      await input.onProgress(done, chosen.length);
+      try {
+        await input.onProgress(done, chosen.length);
+      } catch (err) {
+        stopped = true;
+        throw err;
+      }
     }
   };
-  await Promise.all(
+  const runs = await Promise.allSettled(
     Array.from({ length: Math.min(Math.max(1, input.concurrency), chosen.length) }, worker),
   );
-  // Pages never started because the service kept failing count as skipped scans.
+  const failed = runs.find((r): r is PromiseRejectedResult => r.status === 'rejected');
+  if (failed) throw failed.reason;
+  // Pages never started because the service kept failing: scans are busy, tables keep text.
   for (const hard of chosen.slice(next)) {
-    if (hard.need === 'scan') skipped.push(hard.pageNo);
-    failedTransiently = true;
+    if (hard.need !== 'scan') continue;
+    const page = pageOf(hard.pageNo);
+    if (page) leaveUnread(page);
+    result.busy.push(hard.pageNo);
   }
-  skipped.sort((a, b) => a - b);
-  return { pages, skipped, failedTransiently };
+  result.busy.sort((a, b) => a - b);
+  result.unreadable.sort((a, b) => a - b);
+  return result;
 }

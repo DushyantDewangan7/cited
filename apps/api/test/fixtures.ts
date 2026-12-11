@@ -73,6 +73,16 @@ export async function makeScanPdf(pageCount: number, stamp?: string): Promise<Bu
   return Buffer.from(await doc.save());
 }
 
+/** One PDF made of the pages of several, in order. */
+export async function joinPdfs(...parts: Buffer[]): Promise<Buffer> {
+  const doc = await PDFDocument.create();
+  for (const part of parts) {
+    const src = await PDFDocument.load(part);
+    for (const page of await doc.copyPages(src, src.getPageIndices())) doc.addPage(page);
+  }
+  return Buffer.from(await doc.save());
+}
+
 export const PASSWORD = 'correct horse battery';
 
 /** Signs up a fresh user and returns an agent carrying their session cookie. */

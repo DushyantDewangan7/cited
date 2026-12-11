@@ -116,7 +116,7 @@ export function authRouter(deps: AppDeps): Router {
       await tx.delete(users).where(eq(users.id, userId));
       return summary;
     });
-    await sweepFiles(db, deps.store, { userId });
+    await sweepFiles(db, deps.store, { userId }).catch(() => undefined);
     res.clearCookie(SESSION_COOKIE, cookieBase);
     res.json(removed);
   });

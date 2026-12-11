@@ -315,5 +315,8 @@ export async function redactAnswers(tx: Tx, documentIds: string[]): Promise<numb
       and (source_document_ids && ${ids}
            or id in (select message_id from citations where document_id = any(${ids})))
     returning id`);
-  return result.rows.length;
+  const redacted = (result.rows as { id: string }[]).map((r) => r.id);
+  // A redacted answer keeps no citations at all, not even to documents that still exist.
+  if (redacted.length > 0) await tx.delete(citations).where(inArray(citations.messageId, redacted));
+  return redacted.length;
 }

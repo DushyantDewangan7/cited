@@ -16,6 +16,7 @@ export function versionDto(v: VersionRow): DocumentVersionDto {
     filename: v.filename,
     mimeType: v.mimeType,
     sizeBytes: v.sizeBytes,
+    sha256: v.sha256,
     status: v.status,
     progress: v.progress ?? null,
     error: v.error,

@@ -6,12 +6,19 @@ import { documentVersions, jobs } from '../db/schema';
 import { withUser } from '../db/withUser';
 import { sweepFiles } from '../files/sweeper';
 import { log } from '../lib/log';
-import { type IngestDeps, type IngestJob, LostLockError, runIngest } from './pipeline';
+import {
+  type IngestDeps,
+  type IngestJob,
+  LostLockError,
+  MAX_ATTEMPTS,
+  runIngest,
+} from './pipeline';
 import { queueReindex } from './reindex';
 import { IngestError } from './types';
 
-const MAX_ATTEMPTS = 3;
 const BACKOFF_MS = 10_000;
+// A busy reading service (a per-minute rate limit) needs longer than a dropped connection.
+const TRANSCRIPTION_BACKOFF_MS = 60_000;
 
 /**
  * Claims the oldest runnable job. SKIP LOCKED lets any number of workers share the queue
@@ -82,7 +89,13 @@ export async function processNextJob(deps: IngestDeps, workerId: string): Promis
         retry
           ? {
               status: 'queued',
-              runAfter: new Date(Date.now() + BACKOFF_MS * job.attempts),
+              runAfter: new Date(
+                Date.now() +
+                  (failure.code === 'transcription_failed'
+                    ? TRANSCRIPTION_BACKOFF_MS
+                    : BACKOFF_MS) *
+                    job.attempts,
+              ),
               lockedAt: null,
               lockedBy: null,
               lastError: failure.code,

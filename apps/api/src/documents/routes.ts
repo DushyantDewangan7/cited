@@ -152,8 +152,9 @@ export function documentsRouter(deps: AppDeps): Router {
     const id = idParam(req.params.id);
     const receipt = await withUser(db, userId, (tx) => deleteDocument(tx, id));
     if (!receipt) throw new HttpError(404, 'not_found');
-    // Rows are gone; now the files. Any the disk refuses are retried by the worker's sweep.
-    await sweepFiles(db, store, { userId });
+    // Rows are gone; now the files. Any the disk refuses are retried by the worker's sweep, so a
+    // failure here must not turn a delete that already happened into an error.
+    await sweepFiles(db, store, { userId }).catch(() => undefined);
     res.json(receipt);
   });
 
@@ -182,8 +183,16 @@ export function documentsRouter(deps: AppDeps): Router {
     await withUser(db, userId, async (tx) => {
       const version = await getVersion(tx, id, versionId);
       if (!version) throw new HttpError(404, 'not_found');
-      if (version.status !== 'failed') {
-        throw new HttpError(409, 'not_failed', 'Only a version that failed can be retried.');
+      // A ready version whose scanned pages went unread while the service was busy can be read
+      // again; it keeps answering until the new run switches on.
+      const readAgain =
+        version.status === 'ready' && (version.parseReport?.busyPages?.length ?? 0) > 0;
+      if (version.status !== 'failed' && !readAgain) {
+        throw new HttpError(
+          409,
+          'not_failed',
+          'Only a version that failed, or has pages left to read, can be retried.',
+        );
       }
       await requeueVersion(tx, versionId);
     });

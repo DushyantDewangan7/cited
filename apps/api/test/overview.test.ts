@@ -26,15 +26,16 @@ describe('parseOverview', () => {
     expect(parseOverview(`\`\`\`json\n${JSON.stringify(GOOD)}\n\`\`\``)).toEqual(GOOD);
   });
 
-  it('keeps four questions and six topics at most, and only real questions', () => {
+  it('keeps six candidate questions and six topics at most, and only real questions', () => {
     const many = {
       ...GOOD,
       topics: ['a', 'b', 'c', 'd', 'e', 'f', 'g'],
-      questions: ['Not a question.', ...GOOD.questions, 'A fifth question?'],
+      questions: ['Not a question.', ...GOOD.questions, 'Fifth?', 'Sixth?', 'Seventh?'],
     };
     expect(parseOverview(JSON.stringify(many))).toEqual({
       ...GOOD,
       topics: ['a', 'b', 'c', 'd', 'e', 'f'],
+      questions: [...GOOD.questions, 'Fifth?', 'Sixth?'],
     });
   });
 
@@ -99,15 +100,35 @@ describe('document overview during indexing', () => {
     });
   }
 
-  it('stores a summary, topics and four questions with the version', async () => {
-    const { app, deps } = await setup(() => JSON.stringify(GOOD));
+  it('stores a summary, topics and four questions the document can answer', async () => {
+    const answerable = [
+      'What is the flood deductible per claim?',
+      'Is theft from a garden shed covered?',
+      'Claims must be reported within how many days?',
+      'Does the policy cover wear and tear?',
+    ];
+    const reply = {
+      ...GOOD,
+      questions: ['Who won the football world cup in 2022?', ...answerable, 'Is a sixth asked?'],
+    };
+    const { app, deps } = await setup(() => JSON.stringify(reply));
     const { agent } = await signedIn(app, 'a@example.com');
-    const up = await agent
-      .post('/documents')
-      .attach('file', await makePdf([['The flood deductible is 2,500.']]), 'Policy.pdf');
+    const pdf = await makePdf([
+      [
+        'Home insurance policy',
+        'The flood deductible is 2,500 per claim.',
+        'Theft from a garden shed is covered up to 1,000.',
+        'Claims must be reported within 30 days.',
+        'The policy does not cover wear and tear.',
+      ],
+    ]);
+    const up = await agent.post('/documents').attach('file', pdf, 'Policy.pdf');
     await processNextJob(deps, 'w');
     const detail = await agent.get(`/documents/${up.body.document.id}`);
-    expect(detail.body.currentVersion).toMatchObject({ status: 'ready', overview: GOOD });
+    expect(detail.body.currentVersion).toMatchObject({
+      status: 'ready',
+      overview: { summary: GOOD.summary, topics: GOOD.topics, questions: answerable },
+    });
   });
 
   it('marks the version ready even when the overview fails', async () => {
