@@ -120,8 +120,8 @@ Generated test report: a prose page and a segment-results table drawn as positio
   and `final`). "Chapter 1" and "Chapter 2", or "Invoice 104" and "Invoice 105", read as one
   document, and the upload dialog offered the new file as a version of the old one, which takes
   the old one out of answers. It looked right because every number in its tests was an edition:
-  "policy (2)", "Policy 2025", "Policy-2026-01-15". Working the rule through numbered series
-  caught it. Now only real marks are stripped: v2, version 3, rev, copy 2, final and the like,
+  "policy (2)", "Policy 2025", "Policy-2026-01-15". The fresh-model review of M5-M6 caught it
+  by working the rule through numbered series. Now only real marks are stripped: v2, version 3, rev, copy 2, final and the like,
   years, dates, and copy counters such as " (1)". Counters and dates are read on the raw name,
   because without its punctuation "Report (1)" looks like "Chapter 1". A bare number stays part
   of the name, and the tests now include numbered series.
