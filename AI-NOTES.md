@@ -115,3 +115,13 @@ Generated test report: a prose page and a segment-results table drawn as positio
   rendered. Biome's lint caught that bug a few minutes later; a later check of why a script
   wasn't type-checked showed that `tsc` does report the error. Checks now run without `-s` and are
   read for their "Done" lines and exit code, not for silence.
+- **Numbered names were offered as versions of each other.** The AI's version matcher dropped any
+  trailing number from a file name as an edition mark (`\d+` in the list beside `v\d+`, `copy`
+  and `final`). "Chapter 1" and "Chapter 2", or "Invoice 104" and "Invoice 105", read as one
+  document, and the upload dialog offered the new file as a version of the old one, which takes
+  the old one out of answers. It looked right because every number in its tests was an edition:
+  "policy (2)", "Policy 2025", "Policy-2026-01-15". Working the rule through numbered series
+  caught it. Now only real marks are stripped: v2, version 3, rev, copy 2, final and the like,
+  years, dates, and copy counters such as " (1)". Counters and dates are read on the raw name,
+  because without its punctuation "Report (1)" looks like "Chapter 1". A bare number stays part
+  of the name, and the tests now include numbered series.
