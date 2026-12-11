@@ -296,3 +296,19 @@ worst was one the fix itself had made:
 before, and 46 keep a citation. Still open, and written down as limits: signs in parentheses (a
 decrease written as an increase), a comparative year inside a row's label, column groups in
 plain text, and section numbers.
+
+## 2026-12-11: the first test on the live site
+
+A test run on the deployed app (a throwaway account, two small documents, three questions)
+caught two things no local test had:
+
+- **The prompt's own example leaked into an answer.** Asked "What is the flood deductible?" of a
+  single policy, Flash-Lite answered "The older version sets the flood deductible at 2,500 per
+  claim". The answer prompt's example of comparing versions was, word for word, "The older version
+  set the flood deductible at 2,500 per claim", and the AI had written it, using the same figure
+  as its own test policy. The checker flagged the sentence, since no superseded passage backs
+  "older version", so nothing wrong was shown as verified. The example is now a shape with
+  placeholders, and the prompt says to call a passage older only when it is marked superseded.
+- **A right answer lost its citation.** "Online revenue in 2025 was 4,320" was flagged, because
+  its table ("Segment results") names no line item, and the checker's new rule wanted "revenue"
+  in the table. A table that names no line item now takes it from the rest of its passage.
