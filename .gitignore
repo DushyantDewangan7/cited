@@ -17,3 +17,6 @@ Thumbs.db
 
 # Evaluation documents (public, fetched by eval/fetch-docs.sh)
 eval/docs/
+
+# Local agent state (worktrees made by coding agents)
+.claude/

@@ -49,6 +49,9 @@ const schema = z.object({
   GATE_MIN_SIMILARITY: z.coerce.number().min(0).max(1).default(0.6),
   MAX_UPLOAD_MB: z.coerce.number().positive().default(25),
   MAX_PDF_PAGES: z.coerce.number().int().positive().default(500),
+  // Per user, over any 24 hours: keeps one account from spending the shared model quota.
+  MAX_UPLOADS_PER_DAY: z.coerce.number().int().positive().default(30),
+  MAX_QUESTIONS_PER_DAY: z.coerce.number().int().positive().default(200),
   WORKER_CONCURRENCY: z.coerce.number().int().min(1).max(8).default(2),
   RUN_WORKER: z.stringbool().default(true),
   SESSION_DAYS: z.coerce.number().int().positive().default(7),

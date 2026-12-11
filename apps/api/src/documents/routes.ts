@@ -8,6 +8,7 @@ import { requireUser } from '../auth/middleware';
 import { withUser } from '../db/withUser';
 import { sweepFiles } from '../files/sweeper';
 import { HttpError } from '../http/errors';
+import { enforceDailyLimit } from '../http/limits';
 import { idParam } from '../http/params';
 import { detectFileType, MIME_TYPES } from './detect';
 import {
@@ -92,6 +93,9 @@ export function documentsRouter(deps: AppDeps): Router {
         'Upload a PDF, Word (.docx), text or Markdown file.',
       );
     }
+    await withUser(db, userId, (tx) =>
+      enforceDailyLimit(tx, 'uploads', config.MAX_UPLOADS_PER_DAY),
+    );
     const targetDocument = req.body?.documentId ? idParam(req.body.documentId) : null;
     const filename = cleanFilename(file.originalname);
     const sha256 = createHash('sha256').update(file.buffer).digest('hex');

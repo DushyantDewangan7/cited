@@ -131,6 +131,8 @@ export function ChatPanel({
         );
       } else if (err instanceof ApiError && err.status === 404) {
         setProblem('That document or chat no longer exists.');
+      } else if (err instanceof ApiError && err.status === 429 && err.body.message) {
+        setProblem(err.body.message);
       } else {
         setProblem("Your question didn't reach Cited. Check your connection and ask again.");
       }

@@ -5,6 +5,7 @@ import type { AppDeps } from '../app';
 import { requireUser } from '../auth/middleware';
 import { withUser } from '../db/withUser';
 import { HttpError } from '../http/errors';
+import { enforceDailyLimit } from '../http/limits';
 import { idParam } from '../http/params';
 import { openSse } from '../http/sse';
 import { parseBody } from '../http/validate';
@@ -60,6 +61,7 @@ export function chatRouter(deps: AppDeps): Router {
       if (body.documentId && !(await documentExists(tx, body.documentId))) {
         throw new HttpError(404, 'not_found');
       }
+      await enforceDailyLimit(tx, 'questions', config.MAX_QUESTIONS_PER_DAY);
       const turns = await recentTurns(tx, chatId);
       await addUserMessage(tx, { userId, chatId, content: body.content });
       await touchChat(tx, chatId, turns.length === 0 ? titleFrom(body.content) : undefined);
