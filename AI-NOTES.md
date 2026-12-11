@@ -312,3 +312,22 @@ caught two things no local test had:
 - **A right answer lost its citation.** "Online revenue in 2025 was 4,320" was flagged, because
   its table ("Segment results") names no line item, and the checker's new rule wanted "revenue"
   in the table. A table that names no line item now takes it from the rest of its passage.
+
+## 2026-12-11: recording the demo video
+
+Recording the walkthrough on a local build (a throwaway account, the two eval PDFs and a one-page
+policy in two versions, deleted afterwards) showed three things no test had:
+
+- **Overviews were dropped while documents were being read.** Neither PDF got its summary and
+  suggested questions. The overview runs on the helper models with the 15-second first-token
+  limit meant for a person waiting on an answer, and while the worker was reading the annual
+  report's page images, Flash-Lite and GLM each passed 15 seconds, so the overview was skipped.
+  On an idle machine the same prompt starts in 2.6 s on Flash-Lite and 4.5 s on GLM, and the
+  one-page policy uploaded next got its overview at once. Caught by the missing overview, the
+  API's `overview_skipped` log events, and a timing probe. Not fixed yet: an overview is
+  background work and should get a longer limit, and a skipped one should be tried again.
+- **List answers show their dashes.** When the model answers in list form, the chat shows the raw
+  "- " at the start of each line ("- Safeco may cancel ..."). The checker reads list lines; the
+  answer view doesn't draw them as a list. Not fixed yet.
+- **The new-version prompt reads oddly when the names match:** "Brightwater leave policy.md has a
+  name like Brightwater leave policy.md". Not fixed yet.

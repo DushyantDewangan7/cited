@@ -4,7 +4,9 @@ Upload your documents and ask questions in plain language. Every answer quotes t
 it came from, and when your documents don't contain the answer, Cited says so instead of guessing.
 
 - **Live:** https://cited.amplify.app
-- **Demo video:** _added at the end_
+- **Demo video:** [`docs/demo/cited-demo.mp4`](docs/demo/cited-demo.mp4), three and a half
+  minutes from sign-up to account deletion, narrated and captioned
+  ([subtitles](docs/demo/cited-demo.srt))
 - **Design, as approved before any code:** [`docs/plan/index.html`](docs/plan/index.html)
 - **Every place the AI was wrong, and what caught it:** [`AI-NOTES.md`](AI-NOTES.md)
 

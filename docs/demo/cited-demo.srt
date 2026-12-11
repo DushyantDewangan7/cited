@@ -1,0 +1,143 @@
+1
+00:00:00,820 --> 00:00:05,940
+This is Cited. You upload your own documents and ask questions about them.
+
+2
+00:00:05,980 --> 00:00:13,730
+Every answer quotes the passage it came from. When your documents don't say, Cited tells you so instead of guessing.
+
+3
+00:00:14,500 --> 00:00:18,100
+Start by creating an account with your email and a password.
+
+4
+00:00:18,820 --> 00:00:21,670
+Your documents are visible only to your account.
+
+5
+00:00:22,390 --> 00:00:29,920
+You land in your workspace: your documents on the left, the conversation in the middle, and the source panel on the right.
+
+6
+00:00:30,640 --> 00:00:35,450
+Click Upload and choose PDF, Word, text or Markdown files.
+
+7
+00:00:35,490 --> 00:00:42,870
+Here we add a 32-page annual report full of financial tables, and a 27-page home insurance policy.
+
+8
+00:00:42,910 --> 00:00:47,760
+Each file is read in the background, with its progress shown under its name.
+
+9
+00:00:48,480 --> 00:00:54,060
+When a document is ready, you see what was read: pages, passages and tables.
+
+10
+00:00:54,100 --> 00:00:59,010
+Pages with tables are read from the page image, so rows and columns stay together.
+
+11
+00:00:59,050 --> 00:01:02,580
+A page that couldn't be read is reported, not hidden.
+
+12
+00:01:03,550 --> 00:01:09,600
+Now ask a question in plain words: what was the company's total revenue in 2024?
+
+13
+00:01:10,320 --> 00:01:12,860
+Cited finds the passages that answer it.
+
+14
+00:01:13,480 --> 00:01:18,380
+The answer arrives within seconds, and each sentence ends with numbered sources.
+
+15
+00:01:19,100 --> 00:01:25,570
+Click a number to open its source: the exact passage, with its document, page and version.
+
+16
+00:01:26,290 --> 00:01:37,440
+The highlight marks the line the answer rests on: revenue of 46,651,046 CU, in the revenue note on page 16.
+
+17
+00:01:38,610 --> 00:01:41,800
+Questions work across all your documents at once.
+
+18
+00:01:41,840 --> 00:01:48,650
+Ask how much notice the insurer must give before cancelling for a missed payment, and the answer is at least 10 days.
+
+19
+00:01:49,370 --> 00:01:55,660
+Again, the source panel highlights the clause it came from, on page 24 of the policy.
+
+20
+00:01:56,730 --> 00:02:02,560
+Now a question the policy doesn't answer: do I get a discount for installing a burglar alarm?
+
+21
+00:02:03,280 --> 00:02:07,650
+Cited says it couldn't find this in your documents, rather than guessing.
+
+22
+00:02:07,690 --> 00:02:12,930
+It also lists the closest passages it found, so you can check for yourself.
+
+23
+00:02:13,900 --> 00:02:19,480
+When you add a document, Cited writes a short overview and suggests questions it can answer.
+
+24
+00:02:19,520 --> 00:02:24,640
+Here we've added a one-page leave policy. Click a suggestion to ask it.
+
+25
+00:02:25,360 --> 00:02:29,130
+Full-time employees get 20 days of paid annual leave.
+
+26
+00:02:29,850 --> 00:02:36,950
+Policies change. Upload the new file under the same name, and Cited asks whether it's a new version.
+
+27
+00:02:37,670 --> 00:02:41,910
+Until the new version is ready, answers keep using the current one.
+
+28
+00:02:42,630 --> 00:02:47,930
+Ask again, and the answer now comes from version 2: 25 days.
+
+29
+00:02:48,650 --> 00:02:54,500
+Tick Include older versions to ask what changed. The answer cites both versions.
+
+30
+00:02:55,220 --> 00:02:58,680
+A passage from an older version is marked as superseded.
+
+31
+00:02:59,400 --> 00:03:04,550
+The document's version history lists every version, and which one answers questions.
+
+32
+00:03:05,270 --> 00:03:10,220
+Deleting a document removes every version of it, with its passages and files.
+
+33
+00:03:10,940 --> 00:03:16,530
+Cited reports what it removed, and earlier answers that drew on it now say it was deleted.
+
+34
+00:03:17,500 --> 00:03:23,000
+You can also delete your whole account. Cited asks for your password first.
+
+35
+00:03:23,720 --> 00:03:26,290
+Then your account and everything in it is gone.
+
+36
+00:03:27,010 --> 00:03:31,370
+That's Cited. Try it at cited.amplify.app.
