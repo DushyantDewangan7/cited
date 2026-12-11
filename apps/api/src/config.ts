@@ -29,6 +29,19 @@ const schema = z.object({
     .min(1)
     .default('gemini:gemini-3.8-flash,glm:glm-5,gemini:gemini-3.5-flash-lite'),
   LLM_FIRST_TOKEN_TIMEOUT_MS: z.coerce.number().int().positive().default(15_000),
+  // Scanned and table pages are read by Gemini, these models in order, comma separated.
+  TRANSCRIBE_MODELS: z
+    .string()
+    .default('gemini-3.5-flash-lite,gemini-3.8-flash')
+    .transform((s) =>
+      s
+        .split(',')
+        .map((m) => m.trim())
+        .filter(Boolean),
+    ),
+  // Pages read per document; past it, scans are listed as skipped and tables keep plain text.
+  MAX_TRANSCRIBED_PAGES: z.coerce.number().int().min(0).default(40),
+  TRANSCRIBE_CONCURRENCY: z.coerce.number().int().min(1).max(8).default(2),
 
   // Refusal gate: the best passage must be at least this similar to the question (cosine).
   GATE_MIN_SIMILARITY: z.coerce.number().min(0).max(1).default(0.6),

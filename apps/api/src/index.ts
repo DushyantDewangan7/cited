@@ -16,6 +16,7 @@ import { loadConfig } from './config';
 import { createDb } from './db/client';
 import { loadDotEnv } from './env';
 import { createDiskStore } from './files/store';
+import { createGeminiTranscriber } from './ingest/transcribe';
 import { startWorker } from './ingest/worker';
 import { log } from './lib/log';
 
@@ -42,6 +43,12 @@ if (gemini) {
   });
 }
 
+// Scanned and table pages: Gemini reads PDF pages natively. Without a key they keep their text.
+const transcriber =
+  gemini && config.TRANSCRIBE_MODELS.length > 0
+    ? createGeminiTranscriber(gemini, config.TRANSCRIBE_MODELS)
+    : null;
+
 const providers: LlmProvider[] = parseChain(config.LLM_CHAIN).flatMap(({ kind, model }) => {
   if (kind === 'gemini') return gemini ? [geminiProvider(gemini, model)] : [];
   return glm ? [anthropicCompatibleProvider(glm, model)] : [];
@@ -59,6 +66,7 @@ const deps: AppDeps = {
   db,
   store: createDiskStore(config.FILES_DIR),
   embedder,
+  transcriber,
   answerer: createAnswerer(llm),
   rewriter: createRewriter(llm),
 };

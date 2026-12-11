@@ -43,7 +43,7 @@ function batchByTokens(texts: string[], maxTokens: number, maxItems: number): st
 }
 
 /** How long to wait before retrying: the delay the API asked for, else exponential backoff. */
-function retryDelayMs(err: unknown, attempt: number): number {
+export function retryDelayMs(err: unknown, attempt: number): number {
   const message = String((err as Error)?.message ?? '');
   const asked = /retry in ([\d.]+)s/i.exec(message) ?? /"retryDelay":\s*"([\d.]+)s"/.exec(message);
   if (asked?.[1]) return Math.ceil(Number(asked[1]) * 1000) + 500;

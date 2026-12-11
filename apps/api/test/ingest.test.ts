@@ -2,19 +2,49 @@ import type { Express } from 'express';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { createHashEmbedder, type Embedder } from '../src/ai/embeddings';
 import { createDiskStore } from '../src/files/store';
+import { type PageTranscriber, TranscriptionError } from '../src/ingest/transcribe';
 import { processNextJob } from '../src/ingest/worker';
-import { makeBlankPdf, makePdf, signedIn } from './fixtures';
+import { fakeTranscriber } from './fakes';
+import { makeBlankPdf, makePdf, makeScanPdf, makeTablePdf, signedIn } from './fixtures';
 import { makeApp, ownerQuery, resetDb, testConfig } from './helpers';
 
-async function setup(embedder: Embedder = createHashEmbedder()) {
-  const config = testConfig();
+async function setup(
+  opts: {
+    embedder?: Embedder;
+    transcriber?: PageTranscriber;
+    config?: Record<string, string>;
+  } = {},
+) {
+  const config = testConfig(opts.config);
   const { app, deps } = await makeApp({
     config,
     store: createDiskStore(config.FILES_DIR),
-    embedder,
+    embedder: opts.embedder ?? createHashEmbedder(),
+    transcriber: opts.transcriber ?? null,
   });
   return { app, deps };
 }
+
+const passages = async () =>
+  (await ownerQuery().query('select kind, content from chunks order by ordinal')).rows as {
+    kind: string;
+    content: string;
+  }[];
+
+const SALES = [
+  ['Channel', '2025', '2024', 'Change'],
+  ['Online', '4,320', '2,960', '46%'],
+  ['Retail', '1,210', '1,380', '-12%'],
+  ['Wholesale', '880', '910', '-3%'],
+];
+const salesTable = (online = '4,320') =>
+  [
+    '| Channel | 2025 | 2024 | Change |',
+    '| --- | --- | --- | --- |',
+    `| Online | ${online} | 2,960 | 46% |`,
+    '| Retail | 1,210 | 1,380 | -12% |',
+    '| Wholesale | 880 | 910 | -3% |',
+  ].join('\n');
 
 async function upload(
   app: Express,
@@ -92,13 +122,116 @@ describe('ingest pipeline', () => {
   });
 
   it('fails a PDF with no readable text instead of marking it ready', async () => {
-    const { app, deps } = await setup();
+    const reader = fakeTranscriber(() => new Error('blank pages are not worth a call'));
+    const { app, deps } = await setup({ transcriber: reader });
     const { agent } = await signedIn(app, 'a@example.com');
     const { document } = await upload(app, agent, await makeBlankPdf(2), 'scan.pdf');
     await processNextJob(deps, 'w');
     const detail = await agent.get(`/documents/${document.id}`);
     expect(detail.body.latestVersion).toMatchObject({ status: 'failed', error: 'no_text' });
     expect(detail.body.currentVersion).toBeNull();
+    expect(reader.calls).toHaveLength(0);
+  });
+
+  it('reads scanned pages through the transcriber and indexes what they say', async () => {
+    // The second page is blank apart from its stamp; the reader says so.
+    const reader = fakeTranscriber((n) =>
+      n === 1 ? '## Schedule of cover\n\nFlood damage is covered up to 2,500 per claim.' : '',
+    );
+    const { app, deps } = await setup({
+      transcriber: reader,
+      config: { TRANSCRIBE_CONCURRENCY: '1' },
+    });
+    const { agent } = await signedIn(app, 'a@example.com');
+    const scan = await makeScanPdf(2, 'CONFIDENTIAL');
+    const { document } = await upload(app, agent, scan, 'Scanned policy.pdf');
+
+    await processNextJob(deps, 'w');
+
+    const detail = await agent.get(`/documents/${document.id}`);
+    expect(detail.body.currentVersion.status).toBe('ready');
+    expect(detail.body.currentVersion.parseReport).toMatchObject({
+      pages: 2,
+      transcribedPages: 1,
+      unreadablePages: [2],
+      skippedPages: [],
+    });
+    expect(reader.calls).toHaveLength(2);
+    expect(reader.calls.every((pdf) => pdf.subarray(0, 5).toString() === '%PDF-')).toBe(true);
+    const text = (await passages()).map((p) => p.content).join('\n');
+    expect(text).toContain('Flood damage is covered up to 2,500 per claim.');
+    expect(text).not.toContain('CONFIDENTIAL');
+  });
+
+  it('stops at the transcription cap and lists the scanned pages it skipped', async () => {
+    const reader = fakeTranscriber(() => 'Flood damage is covered up to 2,500 per claim.');
+    const { app, deps } = await setup({
+      transcriber: reader,
+      config: { MAX_TRANSCRIBED_PAGES: '1' },
+    });
+    const { agent } = await signedIn(app, 'a@example.com');
+    const { document } = await upload(app, agent, await makeScanPdf(2), 'scan.pdf');
+    await processNextJob(deps, 'w');
+    const detail = await agent.get(`/documents/${document.id}`);
+    expect(detail.body.currentVersion.parseReport).toMatchObject({
+      transcribedPages: 1,
+      skippedPages: [2],
+      unreadablePages: [],
+    });
+    expect(reader.calls).toHaveLength(1);
+  });
+
+  it('turns a table page into a pipe table when the transcript keeps every figure', async () => {
+    const { app, deps } = await setup({ transcriber: fakeTranscriber(() => salesTable()) });
+    const { agent } = await signedIn(app, 'a@example.com');
+    await upload(app, agent, await makeTablePdf(SALES), 'sales.pdf');
+    await processNextJob(deps, 'w');
+    const rows = await passages();
+    expect(rows).toEqual([
+      { kind: 'table', content: expect.stringContaining('| Online | 4,320 |') },
+    ]);
+  });
+
+  it("keeps a table page's own text when the transcript changes a figure", async () => {
+    const { app, deps } = await setup({
+      transcriber: fakeTranscriber(() => salesTable('4,820')),
+    });
+    const { agent } = await signedIn(app, 'a@example.com');
+    const { document } = await upload(app, agent, await makeTablePdf(SALES), 'sales.pdf');
+    await processNextJob(deps, 'w');
+    const text = (await passages()).map((p) => p.content).join('\n');
+    expect(text).toContain('Online 4,320 2,960 46%');
+    expect(text).not.toContain('4,820');
+    const detail = await agent.get(`/documents/${document.id}`);
+    expect(detail.body.currentVersion.parseReport.transcribedPages).toBe(0);
+  });
+
+  it('tries again later when scanned pages failed only because the service was busy', async () => {
+    const reader = fakeTranscriber(() => new TranscriptionError(true));
+    const { app, deps } = await setup({ transcriber: reader });
+    const { agent } = await signedIn(app, 'a@example.com');
+    const { document } = await upload(app, agent, await makeScanPdf(2), 'scan.pdf');
+    await processNextJob(deps, 'w');
+    const jobs = await ownerQuery().query('select status, last_error from jobs');
+    expect(jobs.rows).toEqual([{ status: 'queued', last_error: 'transcription_failed' }]);
+    expect((await agent.get(`/documents/${document.id}`)).body.latestVersion.status).toBe('queued');
+  });
+
+  it('does not transcribe the same page twice for one document', async () => {
+    const reader = fakeTranscriber(() => 'Flood damage is covered up to 2,500 per claim.');
+    const { app, deps } = await setup({ transcriber: reader });
+    const { agent } = await signedIn(app, 'a@example.com');
+    const v1 = await upload(app, agent, await makeScanPdf(2), 'scan.pdf');
+    await processNextJob(deps, 'w');
+    // Version 2 repeats both pages and adds a third: only the new page is read.
+    await upload(app, agent, await makeScanPdf(3), 'scan.pdf', v1.document.id);
+    await processNextJob(deps, 'w');
+    const detail = await agent.get(`/documents/${v1.document.id}`);
+    expect(detail.body.currentVersion).toMatchObject({ versionNo: 2, status: 'ready' });
+    expect(detail.body.currentVersion.parseReport.transcribedPages).toBe(3);
+    expect(reader.calls).toHaveLength(3);
+    const cached = await ownerQuery().query('select count(*)::int as n from page_transcripts');
+    expect(cached.rows).toEqual([{ n: 3 }]);
   });
 
   it('fails a damaged file at once and keeps processing the next job', async () => {
@@ -137,7 +270,7 @@ describe('ingest pipeline', () => {
         return base.embed(texts);
       },
     };
-    const { app, deps } = await setup(flaky);
+    const { app, deps } = await setup({ embedder: flaky });
     const { agent } = await signedIn(app, 'a@example.com');
     const { document } = await upload(app, agent, await makePdf([['Text']]), 'a.pdf');
 

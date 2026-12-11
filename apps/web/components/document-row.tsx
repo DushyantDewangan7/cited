@@ -37,6 +37,7 @@ export function DocumentRow({
   const processing = ['queued', 'reading', 'transcribing', 'embedding'].includes(latest.status);
   const report = current?.parseReport;
   const unreadable = report?.unreadablePages.length ?? 0;
+  const skipped = report?.skippedPages ?? [];
 
   return (
     <li>
@@ -70,9 +71,18 @@ export function DocumentRow({
               <span className="mt-0.5 block text-[0.8rem] text-muted-foreground">
                 {report.pages !== null ? `${plural(report.pages, 'page')}, ` : ''}
                 {plural(report.chunks, 'passage')}
+                {report.transcribedPages > 0 && `, ${report.transcribedPages} transcribed`}
                 {unreadable > 0 && `, ${plural(unreadable, 'unreadable page')}`}
               </span>
             ) : null}
+            {!processing && skipped.length > 0 && (
+              <span
+                className="mt-0.5 block text-[0.8rem] text-destructive"
+                title={`Pages ${skipped.join(', ')}: the per-document reading limit was reached, or the reading service was busy.`}
+              >
+                {plural(skipped.length, 'scanned page')} not read
+              </span>
+            )}
             {current && current.id !== latest.id && processing && (
               <span className="mt-1 block text-[0.8rem] text-muted-foreground">
                 Answers use version {current.versionNo} until version {latest.versionNo} is ready.

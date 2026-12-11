@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { parseDocx } from '../src/ingest/parse/docx';
 import { parsePdf } from '../src/ingest/parse/pdf';
 import { parseText } from '../src/ingest/parse/text';
-import { makeBlankPdf, makePdf } from './fixtures';
+import { makeBlankPdf, makePdf, makeTablePdf } from './fixtures';
 
 describe('parsePdf', () => {
   it('returns one page per PDF page, numbered from 1, text in order', async () => {
@@ -31,6 +31,33 @@ describe('parsePdf', () => {
   it('refuses a PDF over the page limit', async () => {
     const pdf = await makePdf([['one'], ['two'], ['three']]);
     await expect(parsePdf(pdf, { maxPages: 2 })).rejects.toMatchObject({ code: 'too_many_pages' });
+  });
+
+  it('marks a page of aligned figures as a table and scores it by its figures', async () => {
+    const pdf = await makeTablePdf([
+      ['Channel', '2025', '2024', 'Change'],
+      ['Online', '4,320', '2,960', '46%'],
+      ['Retail', '1,210', '1,380', '-12%'],
+      ['Wholesale', '880', '910', '-3%'],
+    ]);
+    const [page] = (await parsePdf(pdf, { maxPages: 500 })).pages;
+    expect(page).toMatchObject({ layout: 'table', method: 'text', tableScore: 11 });
+    expect(page?.markdown).toContain('Online 4,320 2,960 46%');
+  });
+
+  it('keeps prose as prose, also when it is set in columns', async () => {
+    const prose = await makePdf([
+      ['Section 4 Flood', 'We pay up to 2,500 per claim.', 'Claims are filed within 30 days.'],
+    ]);
+    const columns = await makeTablePdf([
+      ['The insurer pays', 'for flood damage', 'after the waiting'],
+      ['period ends and', 'the claim form is', 'returned to us with'],
+      ['the receipts for', 'every repair that', 'was carried out.'],
+    ]);
+    for (const pdf of [prose, columns]) {
+      const [page] = (await parsePdf(pdf, { maxPages: 500 })).pages;
+      expect(page).toMatchObject({ layout: 'prose', tableScore: 0 });
+    }
   });
 
   it('reports a damaged PDF as unreadable', async () => {

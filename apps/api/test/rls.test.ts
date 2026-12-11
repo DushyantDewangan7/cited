@@ -98,6 +98,7 @@ describe('row-level security', () => {
       'document_versions',
       'documents',
       'messages',
+      'page_transcripts',
     ]);
   });
 });

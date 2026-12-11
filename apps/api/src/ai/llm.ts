@@ -129,37 +129,52 @@ const THINKING: (Record<string, unknown> | undefined)[] = [
   undefined,
 ];
 
+/**
+ * Runs a Gemini call with the least thinking its model accepts. The first call tries each
+ * setting in turn (a 400 means "not this one"); the one that works is kept for later calls.
+ */
+export function minimalThinking(): <T>(
+  call: (thinking: Record<string, unknown> | undefined) => Promise<T>,
+) => Promise<T> {
+  let known: number | null = null;
+  return async (call) => {
+    const options = known === null ? THINKING.map((_, i) => i) : [known];
+    for (const [n, index] of options.entries()) {
+      try {
+        const result = await call(THINKING[index]);
+        known = index;
+        return result;
+      } catch (err) {
+        const badRequest = (err as { status?: number }).status === 400;
+        if (badRequest && known === null && n < options.length - 1) continue;
+        throw err;
+      }
+    }
+    throw new Error('no thinking setting to try');
+  };
+}
+
 /** Gemini through Google's SDK, with as little thinking as the model allows: it costs seconds. */
 export function geminiProvider(ai: GoogleGenAI, model: string): LlmProvider {
-  let known: number | null = null;
+  const withThinking = minimalThinking();
   return {
     id: model,
     async *stream(req, signal) {
-      const options = known === null ? [0, 1, 2] : [known];
-      for (const index of options) {
-        let response: AsyncIterable<{ text?: string }>;
-        try {
-          response = await ai.models.generateContentStream({
-            model,
-            contents: [{ role: 'user', parts: [{ text: req.prompt }] }],
-            config: {
-              systemInstruction: req.system,
-              maxOutputTokens: req.maxTokens,
-              ...(THINKING[index] ? { thinkingConfig: THINKING[index] } : {}),
-              abortSignal: signal,
-            },
-          });
-        } catch (err) {
-          const badRequest = (err as { status?: number }).status === 400;
-          if (badRequest && known === null && index < options.length - 1) continue;
-          throw err;
-        }
-        known = index;
-        for await (const chunk of response) {
-          const text = chunk.text;
-          if (text) yield text;
-        }
-        return;
+      const response = await withThinking((thinking) =>
+        ai.models.generateContentStream({
+          model,
+          contents: [{ role: 'user', parts: [{ text: req.prompt }] }],
+          config: {
+            systemInstruction: req.system,
+            maxOutputTokens: req.maxTokens,
+            ...(thinking ? { thinkingConfig: thinking } : {}),
+            abortSignal: signal,
+          },
+        }),
+      );
+      for await (const chunk of response) {
+        const text = chunk.text;
+        if (text) yield text;
       }
     },
   };

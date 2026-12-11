@@ -2,6 +2,7 @@ import type { ChatEvent } from '@cited/shared';
 import type { Express } from 'express';
 import type request from 'supertest';
 import type { Llm, LlmRequest } from '../src/ai/llm';
+import type { PageTranscriber } from '../src/ingest/transcribe';
 
 /** A scripted model: replies by request, streams in small pieces, records every request. */
 export function fakeLlm(
@@ -22,6 +23,22 @@ export function fakeLlm(
       const out = reply(req);
       if (out instanceof Error) throw out;
       return { text: out, model };
+    },
+  };
+}
+
+/** A scripted page reader: answers each call in turn, records the page PDFs it was given. */
+export function fakeTranscriber(
+  reply: (call: number, pagePdf: Buffer) => string | Error,
+): PageTranscriber & { calls: Buffer[] } {
+  const calls: Buffer[] = [];
+  return {
+    calls,
+    async transcribe(pagePdf) {
+      calls.push(pagePdf);
+      const out = reply(calls.length, pagePdf);
+      if (out instanceof Error) throw out;
+      return { markdown: out, model: 'fake-reader' };
     },
   };
 }

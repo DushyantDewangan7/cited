@@ -11,12 +11,15 @@ import { documentsRouter } from './documents/routes';
 import type { FileStore } from './files/store';
 import { errorHandler, notFound } from './http/errors';
 import { originCheck } from './http/origin';
+import type { PageTranscriber } from './ingest/transcribe';
 
 export type AppDeps = {
   config: Config;
   db: Db;
   store: FileStore;
   embedder: Embedder;
+  /** Reads scanned and table pages; null without a Gemini key (those pages keep their text). */
+  transcriber: PageTranscriber | null;
   answerer: Answerer;
   rewriter: QueryRewriter;
 };

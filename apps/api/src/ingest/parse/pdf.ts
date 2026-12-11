@@ -29,9 +29,8 @@ function toItems(raw: unknown[]): Item[] {
   return items;
 }
 
-/** Rebuilds reading order: lines top to bottom, words left to right, blank lines at paragraph gaps. */
-export function pageMarkdown(items: Item[]): string {
-  if (items.length === 0) return '';
+/** Groups items into lines, top to bottom; items on a line stay in reading order later. */
+function groupLines(items: Item[]): Line[] {
   const sorted = [...items].sort((a, b) => b.y - a.y || a.x - b.x);
   const lines: Line[] = [];
   for (const item of sorted) {
@@ -43,13 +42,51 @@ export function pageMarkdown(items: Item[]): string {
       lines.push({ y: item.y, h: item.h, items: [item] });
     }
   }
-  const heights = sorted.map((i) => i.h).sort((a, b) => a - b);
+  for (const line of lines) line.items.sort((a, b) => a.x - b.x);
+  return lines;
+}
+
+/** Splits a line where the gap between items is wider than a word space: table cells, columns. */
+function cells(line: Line): string[] {
+  const out: string[] = [];
+  let end = Number.NEGATIVE_INFINITY;
+  for (const item of line.items) {
+    if (out.length === 0 || item.x - end > Math.max(line.h, 6)) out.push(item.str.trim());
+    else out[out.length - 1] = `${out.at(-1)} ${item.str.trim()}`;
+    end = item.x + item.w;
+  }
+  return out;
+}
+
+/**
+ * How table-like a page is: the number of cells holding figures, counted on lines that split
+ * into three or more separate cells. Zero unless at least three such lines exist and figures
+ * fill at least 30% of their cells, so prose set in columns doesn't count.
+ */
+export function tableScore(items: Item[]): number {
+  let rows = 0;
+  let total = 0;
+  let figures = 0;
+  for (const line of groupLines(items)) {
+    const row = cells(line);
+    if (row.length < 3) continue;
+    rows++;
+    total += row.length;
+    figures += row.filter((c) => /\d/.test(c)).length;
+  }
+  return rows >= 3 && figures >= total * 0.3 ? figures : 0;
+}
+
+/** Rebuilds reading order: lines top to bottom, words left to right, blank lines at paragraph gaps. */
+export function pageMarkdown(items: Item[]): string {
+  if (items.length === 0) return '';
+  const lines = groupLines(items);
+  const heights = items.map((i) => i.h).sort((a, b) => a - b);
   const median = heights[Math.floor(heights.length / 2)] ?? 0;
 
   const out: string[] = [];
   let prev: Line | null = null;
   for (const line of lines) {
-    line.items.sort((a, b) => a.x - b.x);
     let text = '';
     let end = Number.NEGATIVE_INFINITY;
     for (const item of line.items) {
@@ -104,16 +141,25 @@ export async function parsePdf(buf: Buffer, opts: { maxPages: number }): Promise
     for (let n = 1; n <= pdf.numPages; n++) {
       // One broken page is reported as unreadable; it doesn't sink the whole document.
       let markdown = '';
+      let score = 0;
       try {
         const page = await pdf.getPage(n);
         const content = await page.getTextContent();
-        markdown = pageMarkdown(toItems(content.items));
+        const items = toItems(content.items);
+        markdown = pageMarkdown(items);
+        score = tableScore(items);
         page.cleanup();
       } catch {
         markdown = '';
       }
       const chars = markdown.match(/[\p{L}\p{N}]/gu)?.length ?? 0;
-      pages.push({ pageNo: n, markdown, method: chars < MIN_CHARS ? 'empty' : 'text' });
+      pages.push({
+        pageNo: n,
+        markdown,
+        method: chars < MIN_CHARS ? 'empty' : 'text',
+        layout: score > 0 ? 'table' : 'prose',
+        tableScore: score,
+      });
     }
     return { pages, pageCount: pdf.numPages };
   } catch (err) {

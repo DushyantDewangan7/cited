@@ -6,6 +6,7 @@ import {
   integer,
   jsonb,
   pgTable,
+  primaryKey,
   text,
   timestamp,
   uuid,
@@ -77,6 +78,19 @@ export const chunks = pgTable('chunks', {
   embedding: vector('embedding', { dimensions: 1536 }).notNull(),
   createdAt: createdAt(),
 });
+
+export const pageTranscripts = pgTable(
+  'page_transcripts',
+  {
+    documentId: uuid('document_id').notNull(),
+    pageHash: text('page_hash').notNull(),
+    userId: uuid('user_id').notNull(),
+    markdown: text('markdown').notNull(),
+    model: text('model').notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [primaryKey({ columns: [t.documentId, t.pageHash] })],
+);
 
 export const chats = pgTable('chats', {
   id: uuid('id').primaryKey().defaultRandom(),

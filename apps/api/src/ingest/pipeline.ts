@@ -1,15 +1,17 @@
 import type { ParseReport } from '@cited/shared';
 import { and, eq, sql } from 'drizzle-orm';
 import type { AppDeps } from '../app';
-import { chunks, documents, documentVersions, jobs } from '../db/schema';
+import type { Db } from '../db/client';
+import { chunks, documents, documentVersions, jobs, pageTranscripts } from '../db/schema';
 import { type Tx, withUser } from '../db/withUser';
 import { chunkDocument, countTables, embeddingInput } from './chunk';
 import { parseDocx } from './parse/docx';
 import { parsePdf } from './parse/pdf';
 import { parseText } from './parse/text';
+import { type TranscriptCache, transcribeHardPages } from './transcribe';
 import { IngestError, type ParsedDoc } from './types';
 
-export type IngestDeps = Pick<AppDeps, 'config' | 'db' | 'store' | 'embedder'>;
+export type IngestDeps = Pick<AppDeps, 'config' | 'db' | 'store' | 'embedder' | 'transcriber'>;
 export type IngestJob = {
   id: string;
   userId: string;
@@ -40,6 +42,31 @@ function parseFile(
   return parseText(file, mimeType.startsWith('text/markdown') ? 'markdown' : 'text');
 }
 
+/** Transcripts of one document's pages, kept under its owner's row-level security. */
+function transcriptCache(db: Db, userId: string, documentId: string): TranscriptCache {
+  return {
+    async get(pageHash) {
+      const [row] = await withUser(db, userId, (tx) =>
+        tx
+          .select({ markdown: pageTranscripts.markdown })
+          .from(pageTranscripts)
+          .where(
+            and(eq(pageTranscripts.documentId, documentId), eq(pageTranscripts.pageHash, pageHash)),
+          ),
+      );
+      return row ? row.markdown : null;
+    },
+    async put(pageHash, markdown, model) {
+      await withUser(db, userId, (tx) =>
+        tx
+          .insert(pageTranscripts)
+          .values({ documentId, pageHash, userId, markdown, model })
+          .onConflictDoNothing(),
+      );
+    },
+  };
+}
+
 /**
  * Parses, chunks, embeds and stores one version, then switches it on. Until the final
  * transaction commits, the previous version keeps answering; if anything fails, it still does.
@@ -66,12 +93,8 @@ export async function runIngest(deps: IngestDeps, job: IngestJob): Promise<'done
   } catch (err) {
     throw new IngestError('storage_missing', false, err);
   }
-  const parsed = await parseFile(file, target.mimeType, config.MAX_PDF_PAGES);
-  const drafts = chunkDocument(parsed);
-  if (drafts.length === 0) throw new IngestError('no_text');
-
   // Progress doubles as the job's heartbeat: a fresh locked_at stops other workers reclaiming it.
-  const progress = async (done: number) => {
+  const progress = async (status: 'transcribing' | 'embedding', done: number, total: number) => {
     await db
       .update(jobs)
       .set({ lockedAt: new Date() })
@@ -79,11 +102,37 @@ export async function runIngest(deps: IngestDeps, job: IngestJob): Promise<'done
     await withUser(db, job.userId, (tx) =>
       tx
         .update(documentVersions)
-        .set({ status: 'embedding', progress: { done, total: drafts.length } })
+        .set({ status, progress: { done, total } })
         .where(eq(documentVersions.id, job.versionId)),
     );
   };
-  await progress(0);
+
+  let parsed = await parseFile(file, target.mimeType, config.MAX_PDF_PAGES);
+  let skippedPages: number[] = [];
+  let failedTransiently = false;
+  if (deps.transcriber && target.mimeType.startsWith('application/pdf')) {
+    const read = await transcribeHardPages({
+      file,
+      parsed,
+      transcriber: deps.transcriber,
+      cache: transcriptCache(db, job.userId, target.documentId),
+      cap: config.MAX_TRANSCRIBED_PAGES,
+      concurrency: config.TRANSCRIBE_CONCURRENCY,
+      onProgress: (done, total) => progress('transcribing', done, total),
+    });
+    parsed = { ...parsed, pages: read.pages };
+    skippedPages = read.skipped;
+    failedTransiently = read.failedTransiently;
+  }
+  const drafts = chunkDocument(parsed);
+  if (drafts.length === 0) {
+    // Nothing readable yet, but only because the reading service was busy: try again later.
+    throw failedTransiently
+      ? new IngestError('transcription_failed', true)
+      : new IngestError('no_text');
+  }
+
+  await progress('embedding', 0, drafts.length);
   const vectors: number[][] = [];
   for (let i = 0; i < drafts.length; i += EMBED_BATCH) {
     const batch = drafts.slice(i, i + EMBED_BATCH);
@@ -97,7 +146,7 @@ export async function runIngest(deps: IngestDeps, job: IngestJob): Promise<'done
     } catch (err) {
       throw new IngestError('embedding_failed', true, err);
     }
-    await progress(Math.min(i + EMBED_BATCH, drafts.length));
+    await progress('embedding', Math.min(i + EMBED_BATCH, drafts.length), drafts.length);
   }
 
   const report: ParseReport = {
@@ -105,9 +154,9 @@ export async function runIngest(deps: IngestDeps, job: IngestJob): Promise<'done
     textPages: parsed.pages.filter((p) => p.method === 'text').length,
     transcribedPages: parsed.pages.filter((p) => p.method === 'transcribed').length,
     unreadablePages: parsed.pages
-      .filter((p) => p.method === 'empty' && p.pageNo !== null)
+      .filter((p) => p.method === 'empty' && p.pageNo !== null && !skippedPages.includes(p.pageNo))
       .map((p) => p.pageNo as number),
-    skippedPages: [],
+    skippedPages,
     tables: countTables(parsed),
     chunks: drafts.length,
   };

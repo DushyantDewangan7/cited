@@ -3,6 +3,10 @@ export type ParsedPage = {
   pageNo: number | null;
   markdown: string;
   method: 'text' | 'transcribed' | 'empty';
+  /** PDF pages: whether the text layer is laid out like a table (see tableScore). */
+  layout?: 'prose' | 'table';
+  /** PDF pages: cells holding figures in table-like lines; ranks pages for transcription. */
+  tableScore?: number;
 };
 
 export type ParsedDoc = { pages: ParsedPage[]; pageCount: number | null };
@@ -21,6 +25,7 @@ export type IngestErrorCode =
   | 'password_protected'
   | 'too_many_pages'
   | 'no_text'
+  | 'transcription_failed'
   | 'storage_missing'
   | 'embedding_failed'
   | 'internal';
