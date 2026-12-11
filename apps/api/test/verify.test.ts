@@ -37,13 +37,24 @@ const CURRENT = passage('Section 4 Flood. The flood deductible is 5,000 per clai
 });
 
 describe('verifyAnswer', () => {
-  it('flags a one-sentence comparison of two versions: neither passage backs it alone', () => {
+  it('verifies a one-sentence comparison whose clauses each cite the version they name', () => {
     const result = verifyAnswer(
       'According to the older version of the document, the flood deductible was 2,500 per claim, whereas the newer version states it is 5,000 per claim [1][2].',
       [OLDER, CURRENT],
     );
+    expect(result.blocks[0]).toMatchObject({ citations: [1, 2], flag: null });
+    expect(result.citations).toEqual([
+      { n: 1, passageIndex: 0, citedText: 'The flood deductible is 2,500 per claim.' },
+      { n: 2, passageIndex: 1, citedText: 'The flood deductible is 5,000 per claim.' },
+    ]);
+  });
+
+  it('flags a change no passage states and no version is named for: it could be reversed', () => {
+    const result = verifyAnswer(
+      'The flood deductible doubled from 2,500 to 5,000 per claim [1][2].',
+      [OLDER, CURRENT],
+    );
     expect(result.blocks[0]).toMatchObject({ citations: [], flag: 'unsupported' });
-    expect(result.citations).toEqual([]);
   });
 
   it('still flags a comparison with a figure none of its passages contain', () => {
@@ -296,5 +307,328 @@ describe('verifyAnswer', () => {
       [1, 1],
       [2, 0],
     ]);
+  });
+});
+
+/** A current passage that describes its own history: the previous figure and the new one. */
+const CHANGES = passage(
+  'Summary of changes. The previous version set the flood deductible at 2,500 per claim. This version raises it to 5,000 per claim.',
+  { versionNo: 2 },
+);
+
+describe('verifyAnswer: the version a sentence credits', () => {
+  it.each([
+    'In the old version, the flood deductible was 5,000 per claim [2].',
+    'Previously, the flood deductible was 5,000 per claim [2].',
+    'The flood deductible is currently 2,500 per claim [1].',
+    'In the first version, the flood deductible was 5,000 per claim [2].',
+    'In the most recent version, the flood deductible is 2,500 per claim [1].',
+    'In version one, the flood deductible was 5,000 per claim [2].',
+    'The older policy version set the flood deductible at 5,000 per claim [2].',
+    'Under the updated policy, the flood deductible is 2,500 per claim [1].',
+    'The flood deductible is now 2,500 per claim, as it was before [1].',
+  ])('flags a figure credited to the wrong version: "%s"', (answer) => {
+    const result = verifyAnswer(answer, [OLDER, CURRENT]);
+    expect(result.blocks[0]).toMatchObject({ citations: [], flag: 'unsupported' });
+  });
+
+  it('flags a superseded figure presented as the current one', () => {
+    const result = verifyAnswer(
+      'The flood deductible was 5,000 per claim [2]. It is now 2,500 per claim [1].',
+      [OLDER, CURRENT],
+    );
+    // The first sentence is what the current passage says; only its tense hints at a history.
+    expect(result.blocks[1]).toMatchObject({ citations: [], flag: 'unsupported' });
+  });
+
+  it('flags a current-version claim backed only by a sentence about the previous version', () => {
+    const result = verifyAnswer(
+      'The current version sets the flood deductible at 2,500 per claim [1].',
+      [CHANGES],
+    );
+    expect(result.blocks[0]).toMatchObject({ citations: [], flag: 'unsupported' });
+  });
+
+  it.each([
+    'Both the older version and the current version cover flood damage to the main building [1][2].',
+    'Neither the older version nor the current version covers earthquake damage [1][2].',
+  ])('verifies a fact both versions state, citing each: "%s"', (answer) => {
+    const text = answer.includes('earthquake')
+      ? 'Earthquake damage is not covered by this policy.'
+      : 'Flood damage to the main building is covered. The flood deductible is 2,500 per claim.';
+    const result = verifyAnswer(answer, [
+      passage(text, { versionNo: 1, superseded: true }),
+      passage(text.replace('2,500', '5,000'), { versionNo: 2 }),
+    ]);
+    expect(result.blocks[0]).toMatchObject({ citations: [1, 2], flag: null });
+    expect(result.citations.map((c) => c.passageIndex)).toEqual([0, 1]);
+  });
+
+  it('flags "current version" copied from a superseded passage: it was current then', () => {
+    const result = verifyAnswer('The current version was approved by the board in 2019 [1].', [
+      passage('The current version was approved by the board in 2019.', { superseded: true }),
+    ]);
+    expect(result.blocks[0]).toMatchObject({ citations: [], flag: 'unsupported' });
+  });
+
+  it('cites only the current passage for "current version", though an old one says the same', () => {
+    const text = 'The current version was approved by the board in 2019.';
+    const result = verifyAnswer('The current version was approved by the board in 2019 [1][2].', [
+      passage(text, { superseded: true }),
+      passage(text, { versionNo: 2 }),
+    ]);
+    expect(result.blocks[0]).toMatchObject({ citations: [1], flag: null });
+    expect(result.citations.map((c) => c.passageIndex)).toEqual([1]);
+  });
+
+  it('backs "both versions" only with a passage from each', () => {
+    const older = passage('Flood damage is covered.', { versionNo: 1, superseded: true });
+    const current = passage('Flood damage is covered.', { versionNo: 2 });
+    const both = verifyAnswer('Both versions cover flood damage [1][2].', [older, current]);
+    expect(both.blocks[0]).toMatchObject({ citations: [1, 2], flag: null });
+    const one = verifyAnswer('Both versions cover flood damage [2].', [older, current]);
+    expect(one.blocks[0]).toMatchObject({ citations: [], flag: 'unsupported' });
+  });
+});
+
+describe("verifyAnswer: version words that are the document's own", () => {
+  it.each([
+    {
+      answer: 'Version 3 adds single sign-on for all workspaces [1].',
+      text: 'Release notes. Version 3 adds single sign-on for all workspaces. Version 2 added audit logs.',
+      quote: 'Version 3 adds single sign-on for all workspaces.',
+    },
+    { answer: 'From March, the app no longer supports the previous version of the API [1].' },
+    { answer: 'The signed original version of the contract must be kept for 6 years [1].' },
+    {
+      answer: 'The previous version set the flood deductible at 2,500 per claim [1].',
+      text: CHANGES.content,
+      versionNo: 2,
+      quote: 'The previous version set the flood deductible at 2,500 per claim.',
+    },
+    {
+      answer: 'New integrations should use the v2 endpoint [1].',
+      text: 'New integrations should use the v2 endpoint. The v1 endpoint is deprecated.',
+      quote: 'New integrations should use the v2 endpoint.',
+    },
+    {
+      answer: 'Under Employee Handbook v4, staff receive 25 days of annual leave [1].',
+      text: 'Employee Handbook v4\nAnnual leave\nStaff receive 25 days of annual leave.',
+      quote: 'Staff receive 25 days of annual leave.',
+    },
+    {
+      answer:
+        'This version of the handbook replaces the previous version dated 1 January 2023 [1].',
+    },
+    {
+      answer: 'The original version of the lease was signed in 2019 [1].',
+      text: 'The original version of the lease was signed in 2019 and amended in 2022.',
+    },
+    { answer: 'Earlier versions of the app are no longer supported after 30 June 2025 [1].' },
+    { answer: 'Prior versions of these terms are available on request from the legal team [1].' },
+    {
+      answer: 'The original version of the 2024 budget forecast revenue of 1.0 million [1].',
+      text: 'The original version of the 2024 budget forecast revenue of 1.0 million. The revised version, approved in June, forecasts 1.2 million.',
+      quote: 'The original version of the 2024 budget forecast revenue of 1.0 million.',
+    },
+    { answer: 'The v2 API requires an OAuth token on every request [1].' },
+    {
+      answer: 'Orders are created with a POST request to /api/v2/orders [1].',
+      text: 'Create an order by sending a POST request to /api/v2/orders with the order details.',
+    },
+    { answer: 'The app requires Android version 14 or later and at least 4 GB of RAM [1].' },
+    { answer: 'The software is released under the GNU General Public License version 3 [1].' },
+    {
+      answer: 'Internet Protocol version 6 uses 128-bit addresses [1].',
+      text: 'Internet Protocol version 4 (IPv4) uses 32-bit addresses, and Internet Protocol version 6 (IPv6) uses 128-bit addresses.',
+    },
+    { answer: 'Version 3 is 40 percent faster than version 2 [1].' },
+    { answer: 'Support for version 1 of the API ends on 30 June 2025 [1].', versionNo: 2 },
+    {
+      answer: 'The Employee Handbook is version 4, approved by the board on 12 March 2024 [1].',
+      text: 'Employee Handbook, version 4. Approved by the board on 12 March 2024.',
+      quote: 'Approved by the board on 12 March 2024.',
+    },
+    { answer: 'The new version starts 40 percent faster than the previous version [1].' },
+    {
+      answer:
+        'The revised version of the policy, issued in 2024, replaces the original version issued in 2019 [1].',
+    },
+  ])('verifies "$answer"', ({ answer, text, versionNo, quote }) => {
+    const own = answer.replace(' [1].', '.');
+    const result = verifyAnswer(answer, [passage(text ?? own, { versionNo: versionNo ?? 1 })]);
+    expect(result.blocks[0]?.flag).toBeNull();
+    expect(result.citations).toEqual([{ n: 1, passageIndex: 0, citedText: quote ?? text ?? own }]);
+  });
+});
+
+const TABLE = passage(
+  'Segment 2025 2024 Change\nRetail stores 12,400 11,800 5%\nOnline 4,320 2,960 46%\nTotal 24,870 23,660 5%',
+);
+const RENT = passage('Rent is due within 14 days of the invoice.', {
+  documentId: 'lease',
+  title: 'Lease.pdf',
+});
+const CLAIMS = passage(
+  'Claims must be reported within 30 days. The flood deductible is 2,500 per claim.',
+);
+
+describe('verifyAnswer: one passage sentence must back the claim', () => {
+  it.each([
+    [
+      'Flood damage is not covered [1].',
+      'Flood damage is covered in full. Earthquake damage is not covered.',
+    ],
+    [
+      'Flood damage is covered in full [1].',
+      'Flood damage is not covered. Fire damage is covered in full.',
+    ],
+    ['The 500 deposit is refundable [1].', 'The 500 deposit is non-refundable.'],
+    ['Pets are allowed in all units [1].', 'Pets are prohibited in all units.'],
+    [
+      'Staff with under 6 months of service are eligible for the bonus [1].',
+      'Staff with under 6 months of service are ineligible for the bonus.',
+    ],
+    ['Online revenue was 2,960 in 2025 [1].', TABLE.content],
+    ['Retail stores revenue was 4,320 in 2025 [1].', TABLE.content],
+    [
+      'The late payment fee is 25 [1].',
+      'Fee schedule\nLate payment 50\nReturned cheque 25\nKey replacement 75',
+    ],
+    [
+      'The flood deductible is 10,000 per claim [1].',
+      'The flood deductible is 2,500 per claim. The theft limit is 10,000 per claim.',
+    ],
+    [
+      'The flood deductible is 10,000 per claim [1].',
+      'The flood deductible is 2,500 per claim. The theft deductible is 10,000 per claim.',
+    ],
+    [
+      'Flood damage is covered in full [1].',
+      'Fire damage is covered in full. Flood damage is not covered.',
+    ],
+    [
+      'The lease starts in March 2019 [1].',
+      'The lease starts on 1 May 2019. Rent is reviewed every March.',
+    ],
+    [
+      'The flood deductible is 2,500 per claim, and the policy also covers earthquake damage [1].',
+      POLICY.content,
+    ],
+    [
+      'Claims over 10,000 are paid within 5 days [1].',
+      'Claims under 10,000 are paid within 5 days.',
+    ],
+    [
+      'Cover starts 30 days before the policy start date [1].',
+      'Cover starts 30 days after the policy start date.',
+    ],
+    [
+      'The flood deductible fell from 5,000 to 2,500 per claim [1].',
+      'The flood deductible rises from 2,500 to 5,000 per claim.',
+    ],
+  ])('flags "%s"', (answer, text) => {
+    const result = verifyAnswer(answer, [passage(text)]);
+    expect(result.blocks[0]).toMatchObject({ citations: [], flag: 'unsupported' });
+  });
+
+  it('flags a negation the top-matching sentence contradicts, in a named version', () => {
+    const result = verifyAnswer('The current version does not cover basement flooding [1].', [
+      passage('Section 4 Flood. Basement flooding is covered up to 10,000. Mould is not covered.', {
+        versionNo: 2,
+      }),
+    ]);
+    expect(result.blocks[0]).toMatchObject({ citations: [], flag: 'unsupported' });
+  });
+
+  it('quotes the tied sentence that agrees, not the qualified one that disagrees', () => {
+    const result = verifyAnswer('Flood damage is covered [1].', [
+      passage('Flood damage is not covered if the property is vacant. Flood damage is covered.'),
+    ]);
+    expect(result.blocks[0]).toMatchObject({ citations: [1], flag: null });
+    expect(result.citations[0]?.citedText).toBe('Flood damage is covered.');
+  });
+
+  it('flags a claim word that leads to a sentence saying the opposite', () => {
+    const result = verifyAnswer('Cover applies to the main building and garage [1].', [
+      passage('Cover applies to the main building. The garage is not covered.'),
+    ]);
+    expect(result.blocks[0]).toMatchObject({ citations: [], flag: 'unsupported' });
+  });
+
+  it('keeps a negative claim whose source negates with a prefix', () => {
+    const result = verifyAnswer('The deposit is not refundable [1].', [
+      passage('The 500 deposit is non-refundable.'),
+    ]);
+    expect(result.blocks[0]).toMatchObject({ citations: [1], flag: null });
+  });
+
+  it.each([
+    'Rent is due within 30 days, and the flood deductible is 2,500 per claim [1][2].',
+    'Rent is due within 30 days [2].',
+  ])('flags a figure from another document\'s sentence: "%s"', (answer) => {
+    const result = verifyAnswer(answer, [RENT, CLAIMS]);
+    expect(result.blocks[0]).toMatchObject({ citations: [], flag: 'unsupported' });
+  });
+});
+
+describe('verifyAnswer: markers inside a sentence', () => {
+  it('checks each clause against the marker that follows it', () => {
+    const result = verifyAnswer(
+      'The older version set the flood deductible at 2,500 per claim [1], while the current version sets it at 5,000 per claim [2].',
+      [OLDER, CURRENT],
+    );
+    expect(result.blocks[0]).toMatchObject({ citations: [1, 2], flag: null });
+    expect(result.citations.map((c) => c.passageIndex)).toEqual([0, 1]);
+  });
+
+  it('backs clauses from two documents, each with its own marker', () => {
+    const lease = passage('The lease was signed in 2019 by both parties.', {
+      documentId: 'lease',
+      title: 'Lease.pdf',
+    });
+    const result = verifyAnswer(
+      'The lease was signed in 2019 [1], and the flood deductible is 2,500 per claim [2].',
+      [lease, POLICY],
+    );
+    expect(result.blocks[0]).toMatchObject({ citations: [1, 2], flag: null });
+    expect(result.citations.map((c) => c.citedText)).toEqual([
+      'The lease was signed in 2019 by both parties.',
+      'The flood deductible is 2,500 per claim.',
+    ]);
+  });
+
+  it('uses the markers to split a sentence that has no comma to split at', () => {
+    const lease = passage('The lease was signed in 2019 by both parties.', {
+      documentId: 'lease',
+      title: 'Lease.pdf',
+    });
+    const result = verifyAnswer(
+      'The lease was signed in 2019 [1] and the flood deductible is 2,500 per claim [2].',
+      [lease, POLICY],
+    );
+    expect(result.blocks[0]).toMatchObject({ citations: [1, 2], flag: null });
+  });
+
+  it('keeps a marker written after the full stop with its sentence', () => {
+    const fire = passage('Fire damage is covered in full.');
+    const theft = passage('Theft is covered up to 10,000.');
+    const result = verifyAnswer('Theft is covered up to 10,000.[2] Fire damage is covered [1].', [
+      fire,
+      theft,
+    ]);
+    expect(result.blocks.map((b) => [b.citations, b.flag])).toEqual([
+      [[1], null],
+      [[2], null],
+    ]);
+    expect(result.citations.map((c) => c.passageIndex)).toEqual([1, 0]);
+  });
+
+  it('still flags a clause whose marker points at the wrong version', () => {
+    const result = verifyAnswer(
+      'The older version set the flood deductible at 5,000 per claim [2], while the current version sets it at 2,500 per claim [1].',
+      [OLDER, CURRENT],
+    );
+    expect(result.blocks[0]).toMatchObject({ citations: [], flag: 'unsupported' });
   });
 });

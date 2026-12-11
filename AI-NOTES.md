@@ -120,6 +120,25 @@ Generated test report: a prose page and a segment-results table drawn as positio
   on its own; a sentence that names a version ("the older version", "version 2") is backed only
   by a passage from that version; and the prompt asks for one sentence per version, each citing
   its own passage.
+- **That version check misread documents, and a citation still pooled a passage's sentences.**
+  The fix compared any "older version", "version 2" or "v2" in a sentence with the passage's
+  upload record. Independent testers showed it flagged correct sentences that copy the
+  document's own words ("Version 3 adds single sign-on", "the previous version of the API",
+  "Internet Protocol version 6"), and still verified wrong ones worded differently
+  ("Previously, ...", "is currently ...", "the most recent version", "version one"). They also
+  found older gaps: a citation held if the sentence's figures and words appeared anywhere in the
+  passage, so a figure from one sentence passed with a subject from another ("the flood
+  deductible is 10,000" from "the theft limit is 10,000"), as did a figure from the wrong table
+  column, a negation matched by an unrelated sentence, "refundable" against "non-refundable",
+  and "over" against "under". It looked right because every test passage stated one fact and
+  none used version words of its own. Now one passage sentence (or table row, read with its
+  header) must be the best match, hold every figure, agree on negation and direction, and hold
+  most of the words. An older version or a version number the passage itself names counts as
+  what it says. A superseded passage backs only a sentence that puts its fact in the past. A
+  sentence that joins two statements is checked one clause at a time. The cost: a sentence that
+  merges two passage sentences without a comma or a marker is now flagged, so the prompt asks
+  for one fact per sentence. Still not caught: one wrong noun among matching words ("windstorm"
+  for "flood", "employer" for "employee"), or a past-tense sentence citing the current passage.
 - **"Typecheck passes" was based on output that silent mode hid.** The AI ran
   `pnpm -s typecheck`, saw nothing, and reported the types clean. In pnpm, `-s` on a recursive
   script hides the child processes' output, so a failing `tsc` printed nothing at all. It was
