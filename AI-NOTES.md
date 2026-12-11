@@ -108,3 +108,10 @@ Generated test report: a prose page and a segment-results table drawn as positio
   cited passages together, if each kept passage supplies a quoted sentence holding one of the
   figures and no figure is missing from all of them; attribution words no longer count. A test
   with a figure that no cited passage contains still flags the sentence.
+- **"Typecheck passes" was based on output that silent mode hid.** The AI ran
+  `pnpm -s typecheck`, saw nothing, and reported the types clean. In pnpm, `-s` on a recursive
+  script hides the child processes' output, so a failing `tsc` printed nothing at all. It was
+  failing: a component used a variable before declaring it, which would have thrown when the page
+  rendered. Biome's lint caught that bug a few minutes later; a later check of why a script
+  wasn't type-checked showed that `tsc` does report the error. Checks now run without `-s` and are
+  read for their "Done" lines and exit code, not for silence.
