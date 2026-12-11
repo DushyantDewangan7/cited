@@ -1,8 +1,8 @@
 'use client';
 
-import type { DocumentDto, UploadResultDto, VersionStatus } from '@cited/shared';
+import type { DocumentDto, UploadResultDto, UploadTicketDto, VersionStatus } from '@cited/shared';
 import { useCallback, useEffect, useState } from 'react';
-import { ApiError, api } from '@/lib/api';
+import { ApiError, api, postJson } from '@/lib/api';
 
 export const MAX_UPLOAD_MB = 25;
 export const ACCEPTED = '.pdf,.docx,.txt,.md,.markdown';
@@ -27,28 +27,68 @@ export function checkFile(file: File): string | null {
   return null;
 }
 
-/** Uploads through the same-origin proxy with progress (fetch can't report upload progress). */
-export function uploadFile(
-  file: File,
+/** Posts form data with upload progress (fetch can't report it). */
+function postForm<T>(
+  url: string,
+  form: FormData,
   onProgress: (percent: number) => void,
-  documentId?: string,
-): Promise<UploadResultDto> {
+  parse: (xhr: XMLHttpRequest) => T,
+): Promise<T> {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
-    xhr.open('POST', '/api/documents');
+    xhr.open('POST', url);
     xhr.responseType = 'json';
     xhr.upload.onprogress = (event) => {
       if (event.lengthComputable) onProgress(Math.round((event.loaded / event.total) * 100));
     };
     xhr.onload = () => {
-      if (xhr.status >= 200 && xhr.status < 300) resolve(xhr.response as UploadResultDto);
+      if (xhr.status >= 200 && xhr.status < 300) resolve(parse(xhr));
       else reject(new ApiError(xhr.status, xhr.response ?? { error: 'bad_response' }));
     };
     xhr.onerror = () => reject(new ApiError(0, { error: 'api_unreachable' }));
+    xhr.send(form);
+  });
+}
+
+/**
+ * Uploads a file. The serverless deployment hands out a single-use ticket and the file goes
+ * straight to private storage (its functions can't take 25 MB requests), then gets registered;
+ * the local stack answers "direct_upload" and takes the file through the same-origin proxy.
+ */
+export async function uploadFile(
+  file: File,
+  onProgress: (percent: number) => void,
+  documentId?: string,
+): Promise<UploadResultDto> {
+  let ticket: UploadTicketDto | null = null;
+  try {
+    ticket = await postJson<UploadTicketDto>('/documents/uploads', {
+      filename: file.name,
+      size: file.size,
+    });
+  } catch (err) {
+    if (!(err instanceof ApiError && err.code === 'direct_upload')) throw err;
+  }
+
+  if (!ticket) {
     const form = new FormData();
     if (documentId) form.append('documentId', documentId);
     form.append('file', file);
-    xhr.send(form);
+    return postForm('/api/documents', form, onProgress, (xhr) => xhr.response as UploadResultDto);
+  }
+
+  const form = new FormData();
+  for (const [name, value] of Object.entries(ticket.fields)) form.append(name, value);
+  form.append('file', file); // must come last: storage reads the policy fields first
+  await postForm(ticket.url, form, onProgress, () => undefined).catch(() => {
+    throw new ApiError(0, {
+      error: 'storage_upload_failed',
+      message: `${file.name} didn't reach storage. Check your connection and try again.`,
+    });
+  });
+  return postJson<UploadResultDto>(`/documents/uploads/${ticket.uploadId}/complete`, {
+    filename: file.name,
+    ...(documentId ? { documentId } : {}),
   });
 }
 

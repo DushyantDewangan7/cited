@@ -107,6 +107,23 @@ export type DocumentDto = {
 
 export type UploadResultDto = { document: DocumentDto; version: DocumentVersionDto };
 
+/** Asks for a ticket to upload a file straight to storage (the serverless deployment). */
+export const StartUploadBody = z.object({
+  filename: z.string().trim().min(1).max(255),
+  size: z.number().int().positive(),
+});
+export type StartUploadBody = z.infer<typeof StartUploadBody>;
+
+/** A single-use form post to storage: send the file as the field "file" after `fields`. */
+export type UploadTicketDto = { uploadId: string; url: string; fields: Record<string, string> };
+
+/** Registers a file uploaded with a ticket, as a new document or a new version of one. */
+export const CompleteUploadBody = z.object({
+  filename: z.string().trim().min(1).max(255),
+  documentId: z.uuid().optional(),
+});
+export type CompleteUploadBody = z.infer<typeof CompleteUploadBody>;
+
 /** What deleting a document removed: the proof shown after a delete. */
 export type DeletionReceiptDto = {
   title: string;

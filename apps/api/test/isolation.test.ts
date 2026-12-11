@@ -85,3 +85,39 @@ describe('tenant isolation', () => {
     }
   });
 });
+
+describe('tenant isolation of direct uploads', () => {
+  beforeEach(resetDb);
+
+  it("gives user B no way to register user A's staged upload", async () => {
+    const staged = new Map<string, Buffer>();
+    const config = testConfig();
+    const { app } = await makeApp({
+      config,
+      store: createDiskStore(config.FILES_DIR),
+      staging: {
+        async createUpload(userId, uploadId) {
+          return {
+            url: 'https://bucket.example/',
+            fields: { key: `uploads/${userId}/${uploadId}` },
+          };
+        },
+        async readUpload(userId, uploadId) {
+          return staged.get(`${userId}/${uploadId}`) ?? null;
+        },
+        async discardUpload(userId, uploadId) {
+          staged.delete(`${userId}/${uploadId}`);
+        },
+      },
+    });
+    const a = await signedIn(app, 'a@example.com');
+    const ticket = await a.agent.post('/documents/uploads').send({ filename: 'a.pdf', size: 100 });
+    staged.set(`${a.userId}/${ticket.body.uploadId}`, await makePdf([['Only for A']]));
+    const b = await signedIn(app, 'b@example.com');
+    const res = await b.agent
+      .post(`/documents/uploads/${ticket.body.uploadId}/complete`)
+      .send({ filename: 'a.pdf' });
+    expect(res.status).toBe(404);
+    expect((await b.agent.get('/documents')).body).toEqual([]);
+  });
+});

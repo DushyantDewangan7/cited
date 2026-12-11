@@ -1,5 +1,7 @@
 import { createServer } from 'node:http';
 import Anthropic from '@anthropic-ai/sdk';
+import { LambdaClient } from '@aws-sdk/client-lambda';
+import { S3Client } from '@aws-sdk/client-s3';
 import { GoogleGenAI } from '@google/genai';
 import { createAnswerer } from './ai/answer';
 import { createGeminiEmbedder, createHashEmbedder, type Embedder } from './ai/embeddings';
@@ -16,7 +18,9 @@ import { type AppDeps, createApp } from './app';
 import { loadConfig } from './config';
 import { createDb } from './db/client';
 import { loadDotEnv } from './env';
+import { createS3Store } from './files/s3';
 import { createDiskStore } from './files/store';
+import { createLambdaKick, noKick } from './ingest/kick';
 import { createGeminiTranscriber } from './ingest/transcribe';
 import { startWorker } from './ingest/worker';
 import { log } from './lib/log';
@@ -76,10 +80,23 @@ const helper =
     : null;
 const describer = helper ? createDescriber(helper) : null;
 
+// Files on the local disk, or (serverless) in a private S3 bucket with direct browser uploads.
+let files: Pick<AppDeps, 'store' | 'staging'>;
+if (config.FILE_STORE === 's3') {
+  if (!config.S3_BUCKET) throw new Error('FILE_STORE=s3 needs S3_BUCKET');
+  const s3 = createS3Store(new S3Client({}), config.S3_BUCKET);
+  files = { store: s3, staging: s3 };
+} else {
+  files = { store: createDiskStore(config.FILES_DIR), staging: null };
+}
+
 const deps: AppDeps = {
   config,
   db,
-  store: createDiskStore(config.FILES_DIR),
+  ...files,
+  kick: config.WORKER_FUNCTION
+    ? createLambdaKick(new LambdaClient({}), config.WORKER_FUNCTION)
+    : noKick,
   embedder,
   transcriber,
   answerer: createAnswerer(llm),

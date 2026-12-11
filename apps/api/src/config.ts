@@ -12,6 +12,13 @@ const schema = z.object({
   DATABASE_URL: z.url(),
   APP_ORIGIN: z.url(),
   FILES_DIR: z.string().min(1).default('./data/files'),
+  // Where document files live: the local disk, or a private S3 bucket (the serverless deploy).
+  FILE_STORE: z.enum(['disk', 's3']).default('disk'),
+  S3_BUCKET: optional,
+  // Serverless: the Lambda that runs indexing; unset means the in-process worker does it.
+  WORKER_FUNCTION: optional,
+  // Serverless: this process is that Lambda; enables the queue-drain route.
+  WORKER_MODE: z.stringbool().default(false),
   COOKIE_SECURE: z.stringbool().default(false),
   TRUST_PROXY: z.string().default('loopback'),
 

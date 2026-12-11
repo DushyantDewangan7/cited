@@ -18,6 +18,9 @@ RUN pnpm --filter @cited/api build \
 
 FROM node:24-bookworm-slim AS run
 ENV NODE_ENV=production
+# On AWS Lambda this extension turns invocations into HTTP requests to the server below
+# (response streaming for answers; queue drains for the worker). Elsewhere it never starts.
+COPY --from=public.ecr.aws/awsguru/aws-lambda-adapter:0.9.1 /lambda-adapter /opt/extensions/lambda-adapter
 WORKDIR /app
 COPY --from=build /out/node_modules ./node_modules
 COPY --from=build /out/package.json ./package.json

@@ -1,6 +1,12 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { pipeline } from 'node:stream/promises';
-import { nameKey, type UploadResultDto } from '@cited/shared';
+import {
+  CompleteUploadBody,
+  nameKey,
+  StartUploadBody,
+  type UploadResultDto,
+  type UploadTicketDto,
+} from '@cited/shared';
 import { type RequestHandler, Router } from 'express';
 import multer from 'multer';
 import type { AppDeps } from '../app';
@@ -10,6 +16,7 @@ import { sweepFiles } from '../files/sweeper';
 import { HttpError } from '../http/errors';
 import { enforceDailyLimit } from '../http/limits';
 import { idParam } from '../http/params';
+import { parseBody } from '../http/validate';
 import { detectFileType, MIME_TYPES } from './detect';
 import {
   addVersion,
@@ -50,8 +57,10 @@ function contentDisposition(type: 'inline' | 'attachment', filename: string): st
   return `${type}; filename="${fallback}"; filename*=UTF-8''${encoded}`;
 }
 
+const PROCESSING = new Set(['queued', 'reading', 'transcribing', 'embedding']);
+
 export function documentsRouter(deps: AppDeps): Router {
-  const { db, store, config } = deps;
+  const { db, store, config, staging, kick } = deps;
   const router = Router();
   const maxBytes = config.MAX_UPLOAD_MB * 1024 * 1024;
   const upload = multer({
@@ -82,15 +91,23 @@ export function documentsRouter(deps: AppDeps): Router {
 
   router.get('/', async (req, res) => {
     const userId = req.user?.id ?? '';
-    res.json(await withUser(db, userId, (tx) => listDocuments(tx)));
+    const docs = await withUser(db, userId, (tx) => listDocuments(tx));
+    // Something still waiting means the worker may need starting (see kickWorker).
+    if (docs.some((d) => PROCESSING.has(d.latestVersion.status))) void kick('poll');
+    res.json(docs);
   });
 
-  router.post('/', receiveFile, async (req, res) => {
-    const userId = req.user?.id ?? '';
-    const file = req.file;
-    if (!file) throw new HttpError(400, 'missing_file', 'Choose a file to upload.');
-    if (file.size === 0) throw new HttpError(400, 'empty_file', 'That file is empty.');
-    const kind = detectFileType(file.buffer, file.originalname);
+  /**
+   * Checks a received file and registers it as a new document or a new version: type, size,
+   * duplicates, then the file and the queued job. Shared by both ways a file arrives.
+   */
+  async function register(
+    userId: string,
+    file: { buffer: Buffer; name: string },
+    targetDocument: string | null,
+  ): Promise<UploadResultDto> {
+    if (file.buffer.length === 0) throw new HttpError(400, 'empty_file', 'That file is empty.');
+    const kind = detectFileType(file.buffer, file.name);
     if (!kind) {
       throw new HttpError(
         400,
@@ -98,11 +115,7 @@ export function documentsRouter(deps: AppDeps): Router {
         'Upload a PDF, Word (.docx), text or Markdown file.',
       );
     }
-    await withUser(db, userId, (tx) =>
-      enforceDailyLimit(tx, 'uploads', config.MAX_UPLOADS_PER_DAY),
-    );
-    const targetDocument = req.body?.documentId ? idParam(req.body.documentId) : null;
-    const filename = cleanFilename(file.originalname);
+    const filename = cleanFilename(file.name);
     const sha256 = createHash('sha256').update(file.buffer).digest('hex');
     const versionId = randomUUID();
 
@@ -127,7 +140,7 @@ export function documentsRouter(deps: AppDeps): Router {
           documentId: doc.id,
           filename,
           mimeType: MIME_TYPES[kind],
-          sizeBytes: file.size,
+          sizeBytes: file.buffer.length,
           sha256,
         });
         await enqueueIngest(tx, userId, versionId);
@@ -135,7 +148,8 @@ export function documentsRouter(deps: AppDeps): Router {
         if (!document) throw new Error('document vanished inside its own transaction');
         return { document, version: versionDto(version) };
       });
-      res.status(201).json(result);
+      void kick('upload');
+      return result;
     } catch (err) {
       await store.removeVersion(userId, versionId).catch(() => undefined);
       if (isUniqueViolation(err)) {
@@ -146,6 +160,56 @@ export function documentsRouter(deps: AppDeps): Router {
       }
       throw err;
     }
+  }
+
+  router.post('/', receiveFile, async (req, res) => {
+    const userId = req.user?.id ?? '';
+    const file = req.file;
+    if (!file) throw new HttpError(400, 'missing_file', 'Choose a file to upload.');
+    await withUser(db, userId, (tx) =>
+      enforceDailyLimit(tx, 'uploads', config.MAX_UPLOADS_PER_DAY),
+    );
+    const targetDocument = req.body?.documentId ? idParam(req.body.documentId) : null;
+    const result = await register(
+      userId,
+      { buffer: file.buffer, name: file.originalname },
+      targetDocument,
+    );
+    res.status(201).json(result);
+  });
+
+  // The serverless deployment: the browser uploads the file to storage with a ticket, then
+  // registers it. Requests to a Lambda can't carry more than 6 MB; documents can be 25.
+  router.post('/uploads', async (req, res) => {
+    const userId = req.user?.id ?? '';
+    if (!staging) {
+      throw new HttpError(409, 'direct_upload', 'Post the file to /documents instead.');
+    }
+    const body = parseBody(StartUploadBody, req.body);
+    const maxBytes = config.MAX_UPLOAD_MB * 1024 * 1024;
+    if (body.size > maxBytes) {
+      throw new HttpError(413, 'file_too_large', `Files can be up to ${config.MAX_UPLOAD_MB} MB.`);
+    }
+    await withUser(db, userId, (tx) =>
+      enforceDailyLimit(tx, 'uploads', config.MAX_UPLOADS_PER_DAY),
+    );
+    const uploadId = randomUUID();
+    const ticket = await staging.createUpload(userId, uploadId, maxBytes);
+    const dto: UploadTicketDto = { uploadId, ...ticket };
+    res.status(201).json(dto);
+  });
+
+  router.post('/uploads/:uploadId/complete', async (req, res) => {
+    const userId = req.user?.id ?? '';
+    if (!staging) throw new HttpError(404, 'not_found');
+    const uploadId = idParam(req.params.uploadId);
+    const body = parseBody(CompleteUploadBody, req.body);
+    // Only the caller's own prefix is read: another user's upload id finds nothing.
+    const buffer = await staging.readUpload(userId, uploadId);
+    if (!buffer) throw new HttpError(404, 'not_found');
+    const result = await register(userId, { buffer, name: body.filename }, body.documentId ?? null);
+    await staging.discardUpload(userId, uploadId).catch(() => undefined);
+    res.status(201).json(result);
   });
 
   router.get('/:id', async (req, res) => {
@@ -215,6 +279,7 @@ export function documentsRouter(deps: AppDeps): Router {
       }
       await requeueVersion(tx, versionId);
     });
+    void kick('upload');
     res.status(202).json({ ok: true });
   });
 

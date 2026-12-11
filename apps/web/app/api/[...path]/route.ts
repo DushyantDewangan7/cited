@@ -6,6 +6,9 @@ import type { NextRequest } from 'next/server';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
+// On Vercel a function stops after its limit; an answer streams for well under a minute, but a
+// slow model fallback can take longer. 300 s is the Hobby plan's maximum.
+export const maxDuration = 300;
 
 const API_URL = process.env.API_INTERNAL_URL ?? 'http://localhost:4000';
 

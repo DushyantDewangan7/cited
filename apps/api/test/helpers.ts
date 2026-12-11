@@ -46,6 +46,8 @@ export async function makeApp(
     db: testDb().db,
     store: new Proxy({} as AppDeps['store'], { get: () => notReady('store') }),
     embedder: new Proxy({} as AppDeps['embedder'], { get: () => notReady('embedder') }),
+    staging: null,
+    kick: () => undefined,
     transcriber: null,
     describer: null,
     answerer: new Proxy({} as AppDeps['answerer'], { get: () => notReady('answerer') }),

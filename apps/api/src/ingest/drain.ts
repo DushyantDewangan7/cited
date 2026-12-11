@@ -1,0 +1,40 @@
+import { setTimeout as sleep } from 'node:timers/promises';
+import { sql } from 'drizzle-orm';
+import { log } from '../lib/log';
+import type { IngestDeps } from './pipeline';
+import { queueReindex } from './reindex';
+import { processNextJob, requeueStale } from './worker';
+
+// A retry waiting this long or less is worth staying up for; a longer one gets the next start.
+const WAIT_FOR_DUE_MS = 3 * 60_000;
+
+/**
+ * One run of the serverless worker: takes back jobs a crashed or timed-out run left behind,
+ * then processes ready jobs until none is left, staying up for a retry due within a few
+ * minutes. Claims nothing after `stopAt`, so the job in hand can finish before Lambda's limit.
+ * Returns how many jobs it processed.
+ */
+export async function drainQueue(
+  deps: IngestDeps,
+  opts: { workerId: string; stopAt: number },
+): Promise<number> {
+  await requeueStale(deps.db);
+  await queueReindex(deps).catch((err) =>
+    log.error('reindex_failed', { error: (err as Error)?.name ?? 'Error' }),
+  );
+  let processed = 0;
+  while (Date.now() < opts.stopAt) {
+    if (await processNextJob(deps, opts.workerId)) {
+      processed++;
+      continue;
+    }
+    const due = await deps.db.execute<{ wait_ms: number | null }>(sql`
+      select (extract(epoch from (min(run_after) - now())) * 1000)::float8 as wait_ms
+      from jobs where status = 'queued'`);
+    const wait = due.rows[0]?.wait_ms;
+    if (wait === null || wait === undefined || wait > WAIT_FOR_DUE_MS) break;
+    if (Date.now() + wait > opts.stopAt) break;
+    await sleep(Math.max(wait, 250));
+  }
+  return processed;
+}
