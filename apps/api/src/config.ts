@@ -31,8 +31,9 @@ const schema = z.object({
   LLM_FIRST_TOKEN_TIMEOUT_MS: z.coerce.number().int().positive().default(15_000),
   // An answer whose model goes quiet this long after it started ends, keeping what was shown.
   LLM_STALL_TIMEOUT_MS: z.coerce.number().int().positive().default(30_000),
-  // Document overviews run in the background: the cheapest models first.
-  OVERVIEW_CHAIN: z.string().min(1).default('gemini:gemini-3.5-flash-lite,glm:glm-5'),
+  // Small helper jobs, rewriting follow-up questions and writing document overviews: the
+  // quickest and cheapest models first.
+  HELPER_CHAIN: z.string().min(1).default('gemini:gemini-3.5-flash-lite,glm:glm-5'),
   // Scanned and table pages are read by Gemini, these models in order, comma separated.
   TRANSCRIBE_MODELS: z
     .string()

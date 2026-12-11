@@ -65,11 +65,16 @@ const llm = createLlmChain(providers, {
   stallTimeoutMs: config.LLM_STALL_TIMEOUT_MS,
   onSkip,
 });
-const overviewProviders = toProviders(config.OVERVIEW_CHAIN);
-const describer =
-  overviewProviders.length > 0
-    ? createDescriber(createLlmChain(overviewProviders, { firstTokenTimeoutMs: 30_000, onSkip }))
+const helperProviders = toProviders(config.HELPER_CHAIN);
+const helper =
+  helperProviders.length > 0
+    ? createLlmChain(helperProviders, {
+        firstTokenTimeoutMs: config.LLM_FIRST_TOKEN_TIMEOUT_MS,
+        stallTimeoutMs: config.LLM_STALL_TIMEOUT_MS,
+        onSkip,
+      })
     : null;
+const describer = helper ? createDescriber(helper) : null;
 
 const deps: AppDeps = {
   config,
@@ -78,7 +83,8 @@ const deps: AppDeps = {
   embedder,
   transcriber,
   answerer: createAnswerer(llm),
-  rewriter: createRewriter(llm),
+  // A follow-up's rewrite runs before every answer; the quick helper models keep it fast.
+  rewriter: createRewriter(helper ?? llm),
   describer,
 };
 

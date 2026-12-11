@@ -111,7 +111,10 @@ export function chatRouter(deps: AppDeps): Router {
       sse.send({ type: 'status', stage: 'answering' });
       let text = '';
       let model = '';
-      for await (const event of answerer.stream({ question: query, passages }, sse.signal)) {
+      for await (const event of answerer.stream(
+        { question: query, asked: body.content, passages },
+        sse.signal,
+      )) {
         if (event.type === 'text') {
           shown += event.text;
           shownBy = event.model;

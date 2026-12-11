@@ -2,7 +2,13 @@ import { REFUSAL_SENTENCE } from '@cited/shared';
 import type { Passage } from '../chat/retrieve';
 import type { Llm } from './llm';
 
-export type AnswerInput = { question: string; passages: Passage[] };
+export type AnswerInput = {
+  /** The question as searched: a follow-up rewritten to stand alone. */
+  question: string;
+  /** What the user typed, when it differs from `question`. */
+  asked?: string;
+  passages: Passage[];
+};
 
 export type AnswerEvent =
   | { type: 'text'; text: string; model: string }
@@ -28,7 +34,7 @@ function attr(value: string): string {
 }
 
 /** Passages as tagged, numbered blocks; a passage can't close its own tag to inject text outside it. */
-export function answerPrompt(question: string, passages: Passage[]): string {
+export function answerPrompt(question: string, passages: Passage[], asked?: string): string {
   const blocks = passages.map((p, i) => {
     const page = p.pageStart ? ` page="${p.pageStart}"` : '';
     const section = p.headingPath ? ` section="${attr(p.headingPath)}"` : '';
@@ -36,17 +42,19 @@ export function answerPrompt(question: string, passages: Passage[]): string {
     const old = p.superseded ? ' superseded="true"' : '';
     return `<passage n="${i + 1}" document="${attr(p.title)}" version="${p.versionNo}"${old}${page}${section}>\n${body}\n</passage>`;
   });
-  return `Passages from the user's documents:\n\n${blocks.join('\n\n')}\n\nQuestion: ${question}`;
+  const own =
+    asked && asked.trim() !== question.trim() ? `\n(The user's own words: ${asked.trim()})` : '';
+  return `Passages from the user's documents:\n\n${blocks.join('\n\n')}\n\nQuestion: ${question}${own}`;
 }
 
 export function createAnswerer(llm: Llm): Answerer {
   return {
-    async *stream({ question, passages }, signal) {
+    async *stream({ question, asked, passages }, signal) {
       let text = '';
       let model = '';
       for await (const chunk of llm.stream({
         system: ANSWER_SYSTEM,
-        prompt: answerPrompt(question, passages),
+        prompt: answerPrompt(question, passages, asked),
         maxTokens: 2048,
         signal,
       })) {
