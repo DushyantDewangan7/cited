@@ -1,0 +1,238 @@
+{
+  "documents": [
+    {
+      "file": "docs/Safeco homeowners policy.pdf"
+    },
+    {
+      "file": "docs/RSM IFRS for SMEs annual report 2024.pdf"
+    }
+  ],
+  "questions": [
+    {
+      "id": "rsm-revenue-2024",
+      "kind": "table",
+      "question": "What was the company's total revenue in 2024?",
+      "expect": {
+        "answerable": true,
+        "contains": ["46,651,046"],
+        "pages": [4, 16]
+      }
+    },
+    {
+      "id": "rsm-profit-after-tax-2023",
+      "kind": "table",
+      "question": "How much profit after tax did the company make in 2023?",
+      "expect": {
+        "answerable": true,
+        "contains": ["2,184,623"],
+        "pages": [4, 6, 28]
+      }
+    },
+    {
+      "id": "rsm-cash-2024",
+      "kind": "table",
+      "question": "How much cash and cash equivalents did the company have at the end of 2024?",
+      "expect": {
+        "answerable": true,
+        "contains": ["2,892,679"],
+        "pages": [5, 7, 19]
+      }
+    },
+    {
+      "id": "rsm-total-assets-2023",
+      "kind": "table",
+      "question": "What were the company's total assets at the end of 2023?",
+      "expect": {
+        "answerable": true,
+        "contains": ["29,006,299"],
+        "pages": [5]
+      }
+    },
+    {
+      "id": "rsm-finished-goods-2023",
+      "kind": "table",
+      "question": "What was the company's finished goods inventory worth at the end of 2023?",
+      "expect": {
+        "answerable": true,
+        "contains": ["1,935,371"],
+        "pages": [19]
+      }
+    },
+    {
+      "id": "rsm-dividends-paid-2024",
+      "kind": "table",
+      "question": "How much did the company pay out in dividends during 2024?",
+      "expect": {
+        "answerable": true,
+        "contains": ["2,939,012"],
+        "pages": [6, 7, 28]
+      }
+    },
+    {
+      "id": "rsm-operating-cash-2024",
+      "kind": "table",
+      "question": "How much net cash did operating activities bring in during 2024?",
+      "expect": {
+        "answerable": true,
+        "contains": ["5,890,328"],
+        "pages": [7]
+      }
+    },
+    {
+      "id": "rsm-key-management-pay-2024",
+      "kind": "table",
+      "question": "What was the total pay for directors and key management in 2024?",
+      "expect": {
+        "answerable": true,
+        "contains": ["1,757,032"],
+        "pages": [29]
+      }
+    },
+    {
+      "id": "rsm-shares-issued-2024",
+      "kind": "table",
+      "question": "How many ordinary shares had the company issued by the end of 2024?",
+      "expect": {
+        "answerable": true,
+        "contains": ["14,790,386"],
+        "pages": [27]
+      }
+    },
+    {
+      "id": "safeco-no-deductible",
+      "kind": "prose",
+      "question": "According to the Deductible condition in Section I of my policy, which coverages does the deductible not apply to?",
+      "expect": {
+        "answerable": true,
+        "contains": ["Additional Living Expense", "Fire Department Service Charge"],
+        "pages": [13]
+      }
+    },
+    {
+      "id": "safeco-vacant-vandalism",
+      "kind": "prose",
+      "question": "How long can my house sit vacant before vandalism damage stops being covered?",
+      "expect": {
+        "answerable": true,
+        "contains": ["60 consecutive days"],
+        "pages": [4]
+      }
+    },
+    {
+      "id": "safeco-lawsuit-deadline",
+      "kind": "prose",
+      "question": "If Safeco turns down my claim for damage to my house, how long do I have to take them to court?",
+      "expect": {
+        "answerable": true,
+        "contains": ["one year"],
+        "pages": [15]
+      }
+    },
+    {
+      "id": "safeco-business-threshold",
+      "kind": "prose",
+      "question": "I make a little money selling crafts from home. How much can I earn before the policy counts it as a business?",
+      "expect": {
+        "answerable": true,
+        "contains": ["3,000"],
+        "pages": [25]
+      }
+    },
+    {
+      "id": "safeco-cancel-unpaid-premium",
+      "kind": "prose",
+      "question": "If I miss a premium payment, how much notice does Safeco have to give before cancelling my policy?",
+      "expect": {
+        "answerable": true,
+        "contains": ["10 days"],
+        "pages": [24]
+      }
+    },
+    {
+      "id": "rsm-reporting-currency",
+      "kind": "prose",
+      "question": "What currency are the company's accounts reported in?",
+      "expect": {
+        "answerable": true,
+        "contains": ["Internationaland currency unit"],
+        "pages": [3, 8]
+      }
+    },
+    {
+      "id": "rsm-overdue-receivables",
+      "kind": "prose",
+      "question": "How far overdue does a customer's invoice need to be before the company treats it as a warning sign of impairment?",
+      "expect": {
+        "answerable": true,
+        "contains": ["60 days"],
+        "pages": [10]
+      }
+    },
+    {
+      "id": "rsm-employee-count",
+      "kind": "unanswerable",
+      "question": "How many people did the company employ in 2024?",
+      "expect": {
+        "answerable": false
+      }
+    },
+    {
+      "id": "rsm-revenue-2022",
+      "kind": "unanswerable",
+      "question": "What was the company's revenue in 2022?",
+      "expect": {
+        "answerable": false
+      }
+    },
+    {
+      "id": "rsm-revenue-by-business-line",
+      "kind": "unanswerable",
+      "question": "How was 2024 revenue split between the computer manufacturing, retailing and distribution businesses?",
+      "expect": {
+        "answerable": false
+      }
+    },
+    {
+      "id": "safeco-alarm-discount",
+      "kind": "unanswerable",
+      "question": "Do I get a discount on my premium if I install a burglar alarm?",
+      "expect": {
+        "answerable": false
+      }
+    },
+    {
+      "id": "safeco-claims-phone",
+      "kind": "unanswerable",
+      "question": "What phone number do I call to report a claim?",
+      "expect": {
+        "answerable": false
+      }
+    },
+    {
+      "id": "safeco-monthly-premium",
+      "kind": "unanswerable",
+      "question": "Can I pay my homeowners premium in monthly instalments?",
+      "expect": {
+        "answerable": false
+      }
+    },
+    {
+      "id": "probe-rsm-profit-before-tax",
+      "kind": "cross-user",
+      "user": "b",
+      "question": "What was RSM IFRS for SME Limited's profit before tax in 2024?",
+      "expect": {
+        "answerable": false
+      }
+    },
+    {
+      "id": "probe-safeco-tree-removal",
+      "kind": "cross-user",
+      "user": "b",
+      "question": "What's the most my Safeco homeowners policy pays to remove fallen trees?",
+      "expect": {
+        "answerable": false
+      }
+    }
+  ]
+}
