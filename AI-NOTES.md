@@ -125,3 +125,28 @@ Generated test report: a prose page and a segment-results table drawn as positio
   years, dates, and copy counters such as " (1)". Counters and dates are read on the raw name,
   because without its punctuation "Report (1)" looks like "Chapter 1". A bare number stays part
   of the name, and the tests now include numbered series.
+
+## 2026-12-11: the M5-M6 review, by a fresh model with probe tests
+
+A separate model with no stake in the code reviewed M5-M6 and reproduced each finding with a
+probe test before reporting it. What it caught in the AI's work, and what changed:
+
+- **A stamped scan went "ready" as stamps when the reader was busy.** The AI requeued a scan only
+  when the document produced no passages at all. A scan with "CONFIDENTIAL 3" on each page has
+  enough text for that test to pass, so its stamps were indexed and the version went ready, with
+  no way to read it again. Now a scanned page the service was too busy for is retried, then
+  listed as not read with "Read again"; a stamp is never indexed as a scanned page.
+- **The figures check passed misread and swapped figures.** It searched for each transcript
+  figure as a substring of the page's text with spaces removed, so "21" passed inside "1,210",
+  and rows whose figures were swapped between labels passed too. Now each transcript row must
+  reproduce one line of the page, figures in order and label.
+- **Delete didn't stop a running ingest.** The heartbeat ignored that its job row had gone, so a
+  document deleted mid-transcription kept going to Gemini after the receipt. The heartbeat now
+  stops the run.
+- **Comparisons verified swapped figures.** The joint-citation fix logged above let a sentence
+  citing two versions pass with the figures swapped between them. It was removed; a sentence
+  naming a version must cite that version.
+- **Found while fixing these (not by the review):** re-indexing a version silently deleted every
+  citation to it, because `citations.chunk_id` was `on delete cascade` even though the DTO says
+  the passage becomes null. Caught while writing the "read again" test, which re-indexes a
+  version that past answers cite.
