@@ -1,4 +1,4 @@
-import type { ChatEvent, MessageDto } from '@cited/shared';
+import { type ChatEvent, type MessageDto, REFUSAL_SENTENCE } from '@cited/shared';
 import type { Express } from 'express';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { createAnswerer } from '../src/ai/answer';
@@ -123,6 +123,42 @@ describe('asking questions', () => {
     const rewrite = llm.requests.find(isRewrite);
     expect(rewrite?.prompt).toContain('User: What is the flood deductible?');
     expect(rewrite?.prompt).toContain('Latest question: And per claim?');
+  });
+
+  it('answers from an older version only when asked, and marks it superseded', async () => {
+    // Cites the passage holding the old figure if the model was given it, else refuses.
+    const { app, deps, llm } = await setup((req) => {
+      const old = /<passage n="(\d+)"[^>]*superseded="true"[^>]*>\n[^<]*2,500/.exec(req.prompt);
+      return old ? `The flood deductible was 2,500 per claim [${old[1]}].` : REFUSAL_SENTENCE;
+    });
+    const { agent, documentId } = await withPolicy(app, deps, 'a@example.com');
+    const v2 = await makePdf([
+      ['Home insurance policy', 'The flood deductible is 5,000 per claim.'],
+    ]);
+    await agent
+      .post('/documents')
+      .field('documentId', documentId)
+      .attach('file', v2, 'Policy 2026.pdf');
+    await processNextJob(deps, 'w');
+
+    const current = (await agent.post('/chats').send({})).body.id;
+    await ask(agent, current, { content: 'What was the flood deductible?' });
+    expect(llm.requests.at(-1)?.prompt).not.toContain('2,500');
+
+    const older = (await agent.post('/chats').send({})).body.id;
+    const { events } = await ask(agent, older, {
+      content: 'What was the flood deductible?',
+      includeSuperseded: true,
+    });
+    const sources = events.find((e) => e.type === 'sources');
+    expect(sources?.type === 'sources' && sources.passages.map((p) => p.superseded)).toContain(
+      true,
+    );
+    const message = done(events);
+    expect(message?.status).toBe('answered');
+    expect(message?.citations[0]).toMatchObject({ versionNo: 1, superseded: true });
+    const history = await agent.get(`/chats/${older}/messages`);
+    expect(history.body[1].citations[0]).toMatchObject({ versionNo: 1, superseded: true });
   });
 
   it('reports a failure and saves the message as an error', async () => {

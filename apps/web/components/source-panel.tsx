@@ -40,10 +40,11 @@ export function SourcePanel({
         }
       : {
           ...selected.passage,
-          superseded: false,
           text: selected.passage.content,
           quote: null as string | null,
-          note: null as string | null,
+          note: selected.passage.superseded
+            ? 'A newer version of this document has replaced this one.'
+            : null,
           label: selected.label,
         };
 
@@ -64,6 +65,7 @@ export function SourcePanel({
           </h2>
           <p className="text-sm text-muted-foreground">
             {s.pageStart ? `Page ${s.pageStart}, ` : ''}version {s.versionNo}
+            {s.superseded ? ' (superseded)' : ''}
           </p>
         </div>
         <Button variant="ghost" size="icon-sm" onClick={onClose} aria-label="Close source">

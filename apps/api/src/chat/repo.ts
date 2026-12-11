@@ -46,6 +46,7 @@ export function passageDto(p: Passage): PassageDto {
     headingPath: p.headingPath,
     content: p.content,
     similarity: p.similarity,
+    superseded: p.superseded,
   };
 }
 
@@ -171,7 +172,7 @@ export async function saveAssistantMessage(
       pageEnd: c.passage.pageEnd,
       citedText: c.citedText,
       passage: c.passage.content,
-      superseded: false,
+      superseded: c.passage.superseded,
     })),
     passages: input.passages ? input.passages.map(passageDto) : null,
     model: row.model,
@@ -210,7 +211,12 @@ export async function listMessages(tx: Tx, chatId: string): Promise<MessageDto[]
   const refIds = rows.flatMap((r) => r.passageRefs?.map((p) => p.chunkId) ?? []);
   const refRows = refIds.length
     ? await tx
-        .select({ chunk: chunks, title: documents.title, versionNo: documentVersions.versionNo })
+        .select({
+          chunk: chunks,
+          title: documents.title,
+          versionNo: documentVersions.versionNo,
+          versionStatus: documentVersions.status,
+        })
         .from(chunks)
         .innerJoin(documents, eq(documents.id, chunks.documentId))
         .innerJoin(documentVersions, eq(documentVersions.id, chunks.versionId))
@@ -250,6 +256,7 @@ export async function listMessages(tx: Tx, chatId: string): Promise<MessageDto[]
               headingPath: hit.chunk.headingPath,
               content: hit.chunk.content,
               similarity: ref.similarity,
+              superseded: hit.versionStatus === 'superseded',
             },
           ];
         })

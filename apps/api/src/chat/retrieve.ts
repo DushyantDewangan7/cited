@@ -17,6 +17,8 @@ export type Passage = {
   similarity: number;
   /** Reciprocal-rank-fusion score. Orders results only; never a relevance threshold. */
   rrf: number;
+  /** From a version that is no longer the document's current one. */
+  superseded: boolean;
 };
 
 export type RetrieveArgs = {
@@ -42,6 +44,7 @@ type Row = {
   content: string;
   similarity: number;
   rrf: number;
+  superseded: boolean;
 };
 
 /**
@@ -99,7 +102,8 @@ export async function retrieve(tx: Tx, args: RetrieveArgs): Promise<Passage[]> {
     select c.id as chunk_id, c.document_id, c.version_id, dv.version_no, d.title,
            c.page_start, c.page_end, c.heading_path, c.kind, c.content,
            (1 - (c.embedding <=> qv.v))::float8 as similarity,
-           f.rrf
+           f.rrf,
+           (d.current_version_id is distinct from c.version_id) as superseded
     from fused f
     join chunks c on c.id = f.id
     join document_versions dv on dv.id = c.version_id
@@ -121,6 +125,7 @@ export async function retrieve(tx: Tx, args: RetrieveArgs): Promise<Passage[]> {
     content: r.content,
     similarity: Number(r.similarity),
     rrf: Number(r.rrf),
+    superseded: r.superseded,
   }));
 }
 

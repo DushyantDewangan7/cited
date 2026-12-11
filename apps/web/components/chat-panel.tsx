@@ -38,6 +38,9 @@ export function ChatPanel({
   const end = useRef<HTMLDivElement>(null);
 
   const readyCount = docs?.filter((d) => d.currentVersion).length ?? 0;
+  // The switch only matters once some document has an older version to search.
+  const hasOlder = docs?.some((d) => (d.currentVersion?.versionNo ?? 1) > 1) ?? false;
+  const [includeOlder, setIncludeOlder] = useState(false);
   const scopeDoc = docs?.find((d) => d.id === scopeDocId) ?? null;
 
   const loadChats = useCallback(async () => {
@@ -92,7 +95,12 @@ export function ChatPanel({
       };
       setMessages((m) => [...m, local]);
       setPending({ text: '', sources: [], stage: 'searching' });
-      await askStream(id, { content, ...(scopeDocId ? { documentId: scopeDocId } : {}) }, (e) => {
+      const body = {
+        content,
+        ...(scopeDocId ? { documentId: scopeDocId } : {}),
+        ...(hasOlder && includeOlder ? { includeSuperseded: true } : {}),
+      };
+      await askStream(id, body, (e) => {
         if (e.type === 'status') setPending((p) => p && { ...p, stage: e.stage });
         else if (e.type === 'sources') setPending((p) => p && { ...p, sources: e.passages });
         else if (e.type === 'text') setPending((p) => p && { ...p, text: p.text + e.text });
@@ -261,10 +269,27 @@ export function ChatPanel({
             <ArrowUp />
           </Button>
         </div>
-        {draft.length > MAX_QUESTION - 200 && (
-          <p className="mt-1 text-right text-[0.75rem] text-muted-foreground">
-            {draft.length} of {MAX_QUESTION} characters
-          </p>
+        {(hasOlder || draft.length > MAX_QUESTION - 200) && (
+          <div className="mt-1.5 flex items-center justify-between gap-3 px-1 text-[0.8rem] text-muted-foreground">
+            {hasOlder ? (
+              <label className="flex items-center gap-2">
+                <input
+                  type="checkbox"
+                  checked={includeOlder}
+                  onChange={(e) => setIncludeOlder(e.target.checked)}
+                  className="size-3.5 accent-primary"
+                />
+                Include older versions
+              </label>
+            ) : (
+              <span />
+            )}
+            {draft.length > MAX_QUESTION - 200 && (
+              <span>
+                {draft.length} of {MAX_QUESTION} characters
+              </span>
+            )}
+          </div>
         )}
       </form>
     </section>

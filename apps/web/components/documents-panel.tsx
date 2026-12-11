@@ -1,16 +1,27 @@
 'use client';
 
-import type { DocumentDto } from '@cited/shared';
+import { type DocumentDto, sameDocumentName } from '@cited/shared';
 import { Upload } from 'lucide-react';
 import { useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { DocumentRow } from '@/components/document-row';
+import {
+  AlertDialog,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
 import { Button } from '@/components/ui/button';
 import { ApiError, api } from '@/lib/api';
 import { ACCEPTED, checkFile, MAX_UPLOAD_MB, uploadFile } from '@/lib/documents';
 import { cn } from '@/lib/utils';
 
 type Uploading = { name: string; percent: number };
+type VersionChoice = 'version' | 'separate' | 'cancel';
+type VersionPrompt = { file: string; doc: DocumentDto; answer: (c: VersionChoice) => void };
 
 export function DocumentsPanel({
   docs,
@@ -26,19 +37,58 @@ export function DocumentsPanel({
   onSelect: (id: string | null) => void;
 }) {
   const input = useRef<HTMLInputElement>(null);
+  const versionInput = useRef<HTMLInputElement>(null);
+  const [versionOf, setVersionOf] = useState<DocumentDto | null>(null);
+  const [prompt, setPrompt] = useState<VersionPrompt | null>(null);
   const [uploading, setUploading] = useState<Uploading | null>(null);
   const [dragging, setDragging] = useState(false);
 
-  async function upload(files: File[]) {
+  /** Asks whether a file named like an existing document is a new version of it. */
+  function askVersion(file: string, doc: DocumentDto): Promise<VersionChoice> {
+    return new Promise((resolve) =>
+      setPrompt({
+        file,
+        doc,
+        answer: (choice) => {
+          setPrompt(null);
+          resolve(choice);
+        },
+      }),
+    );
+  }
+
+  async function upload(files: File[], target?: DocumentDto) {
     for (const file of files) {
       const problem = checkFile(file);
       if (problem) {
         toast.error(problem);
         continue;
       }
+      let versionTarget = target;
+      if (!versionTarget) {
+        const match = docs?.find(
+          (d) =>
+            sameDocumentName(d.title, file.name) ||
+            sameDocumentName(d.latestVersion.filename, file.name),
+        );
+        if (match) {
+          const choice = await askVersion(file.name, match);
+          if (choice === 'cancel') continue;
+          if (choice === 'version') versionTarget = match;
+        }
+      }
       setUploading({ name: file.name, percent: 0 });
       try {
-        await uploadFile(file, (percent) => setUploading({ name: file.name, percent }));
+        await uploadFile(
+          file,
+          (percent) => setUploading({ name: file.name, percent }),
+          versionTarget?.id,
+        );
+        if (versionTarget?.currentVersion) {
+          toast.success(
+            `Uploaded as a new version of ${versionTarget.title}. Answers use version ${versionTarget.currentVersion.versionNo} until it's ready.`,
+          );
+        }
         await refresh();
       } catch (err) {
         if (err instanceof ApiError && err.code === 'duplicate') {
@@ -103,6 +153,19 @@ export function DocumentsPanel({
             void upload(files);
           }}
         />
+        <input
+          ref={versionInput}
+          type="file"
+          accept={ACCEPTED}
+          className="sr-only"
+          tabIndex={-1}
+          onChange={(e) => {
+            const files = Array.from(e.target.files ?? []).slice(0, 1);
+            e.target.value = '';
+            if (versionOf) void upload(files, versionOf);
+            setVersionOf(null);
+          }}
+        />
       </div>
 
       {uploading && (
@@ -153,11 +216,40 @@ export function DocumentsPanel({
                 selected={doc.id === selectedId}
                 onSelect={() => onSelect(doc.id === selectedId ? null : doc.id)}
                 onRetry={() => void retry(doc)}
+                onNewVersion={() => {
+                  setVersionOf(doc);
+                  versionInput.current?.click();
+                }}
               />
             ))}
           </ul>
         )}
       </div>
+
+      <AlertDialog
+        open={prompt !== null}
+        onOpenChange={(open) => {
+          if (!open) prompt?.answer('cancel');
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>A new version of {prompt?.doc.title}?</AlertDialogTitle>
+            <AlertDialogDescription>
+              {prompt?.file} has a name like {prompt?.doc.title}. As a new version, it replaces the
+              current one in answers once it's indexed, and the old one stays in the document's
+              history.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <Button variant="outline" onClick={() => prompt?.answer('separate')}>
+              Keep both
+            </Button>
+            <Button onClick={() => prompt?.answer('version')}>Upload as new version</Button>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
       {dragging && (
         <div className="pointer-events-none absolute inset-0 grid place-items-center rounded-xl bg-background/85">

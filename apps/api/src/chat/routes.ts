@@ -75,7 +75,13 @@ export function chatRouter(deps: AppDeps): Router {
       const query = await rewriter.rewrite(history, body.content);
       const [embedding = []] = await embedder.embed([query], 'query');
       const passages = await withUser(db, userId, (tx) =>
-        retrieve(tx, { embedding, query, model: embedder.model, documentId: body.documentId }),
+        retrieve(tx, {
+          embedding,
+          query,
+          model: embedder.model,
+          documentId: body.documentId,
+          includeSuperseded: body.includeSuperseded,
+        }),
       );
       const closest = [...passages].sort((a, b) => b.similarity - a.similarity).slice(0, 3);
 

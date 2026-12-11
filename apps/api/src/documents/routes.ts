@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { pipeline } from 'node:stream/promises';
-import type { UploadResultDto } from '@cited/shared';
+import { nameKey, type UploadResultDto } from '@cited/shared';
 import { type RequestHandler, Router } from 'express';
 import multer from 'multer';
 import type { AppDeps } from '../app';
@@ -18,7 +18,6 @@ import {
   getVersion,
   listDocuments,
   lockDocument,
-  nameKey,
   requeueVersion,
   versionDto,
 } from './repo';

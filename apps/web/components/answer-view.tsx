@@ -11,8 +11,18 @@ const FLAG_TEXT = {
   unsupported: "The cited passage doesn't back this sentence. Check it yourself.",
 } as const;
 
-function where(p: { title: string; pageStart: number | null; versionNo: number }): string {
-  return `${p.title}${p.pageStart ? `, page ${p.pageStart}` : ''}${p.versionNo > 1 ? `, version ${p.versionNo}` : ''}`;
+function where(p: {
+  title: string;
+  pageStart: number | null;
+  versionNo: number;
+  superseded: boolean;
+}): string {
+  const version = p.superseded
+    ? `, version ${p.versionNo} (superseded)`
+    : p.versionNo > 1
+      ? `, version ${p.versionNo}`
+      : '';
+  return `${p.title}${p.pageStart ? `, page ${p.pageStart}` : ''}${version}`;
 }
 
 /** A finished answer: verified citations as chips, doubtful sentences underlined, refusals explained. */

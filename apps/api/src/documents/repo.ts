@@ -41,15 +41,6 @@ function documentDto(doc: DocRow, versions: VersionRow[], withVersions: boolean)
   };
 }
 
-/** Lowercased name without extension or punctuation, for matching later versions. */
-export function nameKey(filename: string): string {
-  const base = filename.replace(/\.[^.]+$/, '');
-  return base
-    .toLowerCase()
-    .replace(/[^\p{L}\p{N}]+/gu, ' ')
-    .trim();
-}
-
 export async function findDuplicate(tx: Tx, sha256: string): Promise<string | null> {
   const [row] = await tx
     .select({ documentId: documentVersions.documentId })

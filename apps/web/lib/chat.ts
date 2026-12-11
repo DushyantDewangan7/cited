@@ -6,7 +6,7 @@ import { ApiError } from '@/lib/api';
 /** Sends a question and hands every server-sent event to onEvent as it arrives. */
 export async function askStream(
   chatId: string,
-  body: { content: string; documentId?: string },
+  body: { content: string; documentId?: string; includeSuperseded?: boolean },
   onEvent: (event: ChatEvent) => void,
   signal?: AbortSignal,
 ): Promise<void> {

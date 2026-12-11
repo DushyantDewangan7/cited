@@ -107,6 +107,8 @@ export const AskBody = z.object({
     .max(2000, 'Keep questions under 2,000 characters.'),
   /** Ask about one document instead of all of them. */
   documentId: z.uuid().optional(),
+  /** Also search versions that a newer upload replaced. Off by default. */
+  includeSuperseded: z.boolean().optional(),
 });
 export type AskBody = z.infer<typeof AskBody>;
 
@@ -124,6 +126,8 @@ export type PassageDto = {
   headingPath: string | null;
   content: string;
   similarity: number;
+  /** From a version a newer upload replaced (only searched when asked for). */
+  superseded: boolean;
 };
 
 /** A citation that passed verification: the passage, and the sentence in it that supports the claim. */
