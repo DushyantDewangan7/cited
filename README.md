@@ -83,6 +83,15 @@ smoke set it matched Flash's accuracy at a median 1.4 seconds instead of 1.8, wi
 back to GLM (`eval/results/`). Transcription uses Flash-Lite
 then Flash; rewriting follow-ups and writing overviews use Flash-Lite then GLM.
 
+## How well it works
+
+On 24 questions about two public documents nobody here wrote, a 32-page set of financial
+statements and a 27-page homeowners policy, all 16 answerable questions were answered correctly.
+15 kept a citation on the right page, and 1 was flagged as unverified. All 6 questions the
+documents don't answer were refused, and so were both questions a second account asked about
+the first account's documents. Median time to answer: 1.7 s. The questions, the evidence page
+for each answer, and every run are in [`eval/`](eval/README.md).
+
 ## Decisions and trade-offs
 
 - **Postgres does everything.** Vectors (pgvector), keyword search, the job queue, row-level
