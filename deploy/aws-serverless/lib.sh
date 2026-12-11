@@ -14,7 +14,7 @@ export AWS_DEFAULT_REGION="$REGION" AWS_REGION="$REGION" AWS_PAGER=""
 # /aws/lambda/...) into a Windows path before a program sees it, arguments and environment
 # alike; these programs get the text as written, and paths of local files are converted
 # explicitly. The AWS CLI on Windows also ends its lines with \r, which would end up in names.
-aws() { MSYS_NO_PATHCONV=1 command aws "$@" | tr -d '\r'; }
+aws() { (set -o pipefail; MSYS_NO_PATHCONV=1 command aws "$@" | tr -d '\r'); }
 docker() { MSYS_NO_PATHCONV=1 command docker "$@"; }
 PYTHON=$(command -v python3 || command -v python || true)
 [ -n "$PYTHON" ] || { echo "Python 3 is needed (python3 or python)."; exit 1; }
@@ -50,6 +50,25 @@ has_param() { aws ssm get-parameter --name "$PREFIX/$1" >/dev/null 2>&1; }
 param() {
   aws ssm get-parameter --name "$PREFIX/$1" --with-decryption \
     --query Parameter.Value --output text 2>/dev/null || true
+}
+
+# One NAME=value from a dotenv file, quotes and trailing comments removed. Printed for capture
+# into a variable only.
+env_value() {
+  FILE="$(winpath "$1")" NAME="$2" py -c '
+import os, re
+name = os.environ["NAME"]
+for line in open(os.environ["FILE"], encoding="utf-8-sig"):
+    m = re.match(r"\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$", line)
+    if not m or m.group(1) != name:
+        continue
+    v = m.group(2).strip()
+    if len(v) >= 2 and v[0] == v[-1] and v[0] in "\"\x27":
+        v = v[1:-1]
+    else:
+        v = re.split(r"\s+#", v)[0].strip()
+    print(v, end="")
+    break'
 }
 
 # Stores a parameter. The value goes through a private temp file, never the command line.

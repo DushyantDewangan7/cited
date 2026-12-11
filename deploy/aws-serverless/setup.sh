@@ -4,7 +4,10 @@
 # `aws login` (your console sign-in; no access keys are created anywhere):
 #
 #   git clone https://github.com/DushyantDewangan7/cited.git && cd cited/deploy/aws-serverless
-#   bash setup.sh            # add --reset to type the keys again
+#   bash setup.sh                      # asks for each key (input hidden)
+#   bash setup.sh --from-env ../../.env  # reads GEMINI_API_KEY, the GLM proxy and NEON_DATABASE_URL
+#                                        # from a .env file, asking only for what it lacks
+#   bash setup.sh --reset              # replace stored keys
 #
 # Region: Sydney (ap-southeast-2) by default, beside the web app on Amplify and the Neon database.
 # Set REGION=... to use another.
@@ -27,21 +30,44 @@ cd "$(dirname "$0")"
 source ./lib.sh
 
 RESET=0
-[ "${1:-}" = "--reset" ] && RESET=1
+ENV_FILE=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --reset) RESET=1 ;;
+    --from-env) ENV_FILE="${2:?usage: bash setup.sh --from-env path/to/.env}"; shift ;;
+    *) echo "Unknown option: $1"; exit 1 ;;
+  esac
+  shift
+done
+[ -z "$ENV_FILE" ] || [ -f "$ENV_FILE" ] || { echo "No such file: $ENV_FILE"; exit 1; }
 BUDGET_USD="${BUDGET_USD:-5}"
 
 # ---------------------------------------------------------------------------------------------
 say "1/9 Settings and keys, encrypted in SSM Parameter Store under ${PREFIX}/"
 if ! has_param GEMINI_API_KEY || [ "$RESET" = 1 ]; then
-  read -rsp "Gemini API key (input hidden): " gemini; echo
+  if [ -n "$ENV_FILE" ]; then
+    # Read from the file, never shown: the GLM proxy under its own names or the ANTHROPIC_* ones
+    # a LiteLLM setup uses.
+    gemini=$(env_value "$ENV_FILE" GEMINI_API_KEY)
+    glm_url=$(env_value "$ENV_FILE" GLM_PROXY_URL)
+    [ -n "$glm_url" ] || glm_url=$(env_value "$ENV_FILE" ANTHROPIC_BASE_URL)
+    glm_key=$(env_value "$ENV_FILE" GLM_PROXY_KEY)
+    [ -n "$glm_key" ] || glm_key=$(env_value "$ENV_FILE" ANTHROPIC_API_KEY)
+    echo "Keys read from ${ENV_FILE}: Gemini $([ -n "$gemini" ] && echo found || echo missing)," \
+      "GLM proxy $([ -n "$glm_url" ] && [ -n "$glm_key" ] && echo found || echo "not set (skipped)")."
+  else
+    read -rsp "Gemini API key (input hidden): " gemini; echo
+    read -rp "GLM LiteLLM proxy URL (press Enter to skip GLM): " glm_url
+    glm_key=""
+    [ -z "$glm_url" ] || { read -rsp "GLM proxy key (input hidden): " glm_key; echo; }
+  fi
   [ -n "$gemini" ] || { echo "A Gemini API key is required."; exit 1; }
   put_param GEMINI_API_KEY SecureString "$gemini"
-  read -rp "GLM LiteLLM proxy URL (press Enter to skip GLM): " glm_url
-  if [ -n "$glm_url" ]; then
-    read -rsp "GLM proxy key (input hidden): " glm_key; echo
+  if [ -n "$glm_url" ] && [ -n "$glm_key" ]; then
     put_param GLM_PROXY_URL SecureString "$glm_url"
     put_param GLM_PROXY_KEY SecureString "$glm_key"
   fi
+  unset gemini glm_key
 else
   echo "Keys already stored (run with --reset to replace them)."
 fi
@@ -51,9 +77,16 @@ if ! has_param PROXY_SECRET || [ "$RESET" = 1 ]; then
 fi
 
 if ! has_param MIGRATION_DATABASE_URL || [ "$RESET" = 1 ]; then
-  echo "Paste the Neon connection string: Neon console > your project > Connect,"
-  echo "with 'Connection pooling' switched off (it starts with postgresql://neondb_owner:...)."
-  read -rsp "Neon connection string (input hidden): " neon; echo
+  neon=""
+  # A .env file may hold it as NEON_DATABASE_URL (never the local database's own URLs).
+  [ -z "$ENV_FILE" ] || neon=$(env_value "$ENV_FILE" NEON_DATABASE_URL)
+  if [ -n "$neon" ]; then
+    echo "Neon connection string read from ${ENV_FILE} (not shown)."
+  else
+    echo "Paste the Neon connection string: Neon console > your project > Connect,"
+    echo "with 'Connection pooling' switched off (it starts with postgresql://neondb_owner:...)."
+    read -rsp "Neon connection string (input hidden): " neon; echo
+  fi
   case "$neon" in
     postgres://* | postgresql://*) ;;
     *) echo "That doesn't look like a Postgres connection string."; exit 1 ;;
