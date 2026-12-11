@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { nameKey, sameDocumentName } from '../src/names';
+import { exactNameMatch, nameKey, sameDocumentName, sameFileName } from '../src/names';
 
 describe('nameKey', () => {
   it('ignores case, punctuation and the extension', () => {
@@ -155,5 +155,39 @@ describe('sameDocumentName', () => {
     // The same shape as a month: the name alone can't tell March 2025 from notice 3 of 2025.
     expect(sameDocumentName('Statement 2025-03.pdf', 'Statement 2025-04.pdf')).toBe(false);
     expect(sameDocumentName('Statement 202503.pdf', 'Statement 202504.pdf')).toBe(false);
+  });
+});
+
+describe('sameFileName', () => {
+  it('matches the same file name, whatever its case or surrounding spaces', () => {
+    expect(sameFileName('Brightwater leave policy.md', 'Brightwater leave policy.md')).toBe(true);
+    expect(sameFileName('home policy.PDF', ' Home policy.pdf ')).toBe(true);
+  });
+
+  it('tells apart names that are only alike', () => {
+    expect(sameFileName('Home policy 2026.pdf', 'Home policy.pdf')).toBe(false);
+    expect(sameFileName('Home-policy.pdf', 'Home policy.pdf')).toBe(false);
+    expect(sameFileName('Home policy.docx', 'Home policy.pdf')).toBe(false);
+  });
+});
+
+describe('exactNameMatch', () => {
+  const doc = (title: string, filename: string) => ({ title, latestVersion: { filename } });
+
+  it("says which of a document's names an upload has exactly", () => {
+    expect(exactNameMatch('Policy.pdf', doc('Policy.pdf', 'Policy.pdf'))).toBe('title');
+    expect(exactNameMatch('policy.PDF', doc('Policy.pdf', 'Policy v2.pdf'))).toBe('title');
+    expect(
+      exactNameMatch(
+        'Employee Handbook 2026.pdf',
+        doc('Handbook.pdf', 'Employee Handbook 2026.pdf'),
+      ),
+    ).toBe('version');
+  });
+
+  it('finds no exact match for a name that is only alike', () => {
+    expect(
+      exactNameMatch('Home policy 2026.pdf', doc('Home policy.pdf', 'Home policy.pdf')),
+    ).toBeNull();
   });
 });

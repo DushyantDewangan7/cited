@@ -99,3 +99,21 @@ export function sameDocumentName(a: string, b: string): boolean {
   const key = versionKey(a);
   return key !== '' && key === versionKey(b);
 }
+
+/** Whether two file names are the same name, ignoring case and spaces at either end. */
+export function sameFileName(a: string, b: string): boolean {
+  return a.trim().toLowerCase() === b.trim().toLowerCase();
+}
+
+/**
+ * Which of a document's names an upload has exactly: its title, the file name of its newest
+ * version (which can differ while that version is still being read, or failed), or neither.
+ */
+export function exactNameMatch(
+  file: string,
+  doc: { title: string; latestVersion: { filename: string } },
+): 'title' | 'version' | null {
+  if (sameFileName(file, doc.title)) return 'title';
+  if (sameFileName(file, doc.latestVersion.filename)) return 'version';
+  return null;
+}

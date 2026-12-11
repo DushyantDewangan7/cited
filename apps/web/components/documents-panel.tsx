@@ -1,6 +1,11 @@
 'use client';
 
-import { type DeletionReceiptDto, type DocumentDto, sameDocumentName } from '@cited/shared';
+import {
+  type DeletionReceiptDto,
+  type DocumentDto,
+  exactNameMatch,
+  sameDocumentName,
+} from '@cited/shared';
 import { Upload, X } from 'lucide-react';
 import { useRef, useState } from 'react';
 import { toast } from 'sonner';
@@ -46,6 +51,8 @@ export function DocumentsPanel({
   const busyUploading = useRef(false);
   const [versionOf, setVersionOf] = useState<DocumentDto | null>(null);
   const [prompt, setPrompt] = useState<VersionPrompt | null>(null);
+  // What the version dialog shows: kept after it closes, so its fade-out keeps its words.
+  const [shownPrompt, setShownPrompt] = useState<VersionPrompt | null>(null);
   const [uploading, setUploading] = useState<Uploading | null>(null);
   const [dragging, setDragging] = useState(false);
   const [toDelete, setToDelete] = useState<DocumentDto | null>(null);
@@ -86,16 +93,18 @@ export function DocumentsPanel({
 
   /** Asks whether a file named like an existing document is a new version of it. */
   function askVersion(file: string, doc: DocumentDto): Promise<VersionChoice> {
-    return new Promise((resolve) =>
-      setPrompt({
+    return new Promise((resolve) => {
+      const asked: VersionPrompt = {
         file,
         doc,
         answer: (choice) => {
           setPrompt(null);
           resolve(choice);
         },
-      }),
-    );
+      };
+      setPrompt(asked);
+      setShownPrompt(asked);
+    });
   }
 
   async function upload(files: File[], target?: DocumentDto) {
@@ -322,14 +331,22 @@ export function DocumentsPanel({
         }}
       >
         <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>A new version of {prompt?.doc.title}?</AlertDialogTitle>
-            <AlertDialogDescription>
-              {prompt?.file} has a name like {prompt?.doc.title}. As a new version, it replaces the
-              current one in answers once it's indexed, and the old one stays in the document's
-              history.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
+          {shownPrompt && (
+            <AlertDialogHeader>
+              <AlertDialogTitle>A new version of {shownPrompt.doc.title}?</AlertDialogTitle>
+              <AlertDialogDescription>
+                {
+                  {
+                    title: `You already have a document named ${shownPrompt.doc.title}.`,
+                    version: `${shownPrompt.doc.title} already has a version named ${shownPrompt.file}.`,
+                    like: `${shownPrompt.file} has a name like ${shownPrompt.doc.title}.`,
+                  }[exactNameMatch(shownPrompt.file, shownPrompt.doc) ?? 'like']
+                }{' '}
+                Uploaded as a new version, this file replaces the current one in answers once it's
+                indexed, and the old one stays in the document's history.
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+          )}
           <AlertDialogFooter>
             <AlertDialogCancel>Cancel</AlertDialogCancel>
             <Button variant="outline" onClick={() => prompt?.answer('separate')}>
