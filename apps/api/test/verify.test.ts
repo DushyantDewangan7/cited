@@ -257,7 +257,7 @@ describe('verifyAnswer', () => {
 
   it('quotes the table row holding the figures, not the header with the years', () => {
     const table = passage(
-      'Segment 2025 2024 Change\nRetail stores 12,400 11,800 5%\nOnline 4,320 2,960 46%\nTotal 24,870 23,660 5%',
+      'Revenue by segment (thousands)\nSegment 2025 2024 Change\nRetail stores 12,400 11,800 5%\nOnline 4,320 2,960 46%\nTotal 24,870 23,660 5%',
     );
     const result = verifyAnswer(
       'In thousands, Online segment revenue was 4,320 in 2025 and 2,960 in 2024 [1].',

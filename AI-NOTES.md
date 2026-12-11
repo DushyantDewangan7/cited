@@ -264,3 +264,35 @@ of it ran on AWS:
   worker's timer, and an S3 batch delete reports refused keys inside a 200 response that the
   code didn't read. The Lambda worker now sweeps first on every run, a delete that left files
   behind starts it, and refused keys fail the removal so the record stays for the retry.
+
+## 2026-12-11: an adversarial review of the AI's table fix
+
+The table fix above passed its tests and the eval. Then four fresh reviewers tried to break it,
+each from one side: tables, prose, answers it might still flag, and odd passage shapes. They
+used the real eval passages, and a skeptic re-ran each finding. All 32 findings held up. The
+worst was one the fix itself had made:
+
+- **A row took its year from the statement's title.** A statement of changes in equity stacks
+  2023 above 2024 under the single title "For the year ended 31 December 2024". The fix let every
+  row borrow figures from its title, so the 2023 block's row backed "the company paid 1,761,678 in
+  dividends during 2024". A title now gives a row its words and dates, never its year; a row's
+  year comes from its header or from the balance row ("Balance at 1 January 2024") above it.
+- **A year stated once didn't reach the rest of the answer.** "In 2024, revenue was X, and profit
+  was Y" checked Y against no year, so the 2023 column passed. The same was true of list items
+  under "For 2024:" and of a sentence after one that named the year. Each now carries the year
+  it was given in.
+- **Columns were miscounted.** A separate "$" in a plain-text row, a header of dates, two groups
+  of years over shares and CU, and named columns ("Retained profits") all let the wrong column
+  through.
+- **Words that change the meaning were ignored.** The checks missed current against non-current,
+  an unlabelled subtotal read as any line item, and "at least" against "no more than". They also
+  missed "a month" against "one year", "forty-five" read as five, coverage letters, "other
+  than", and the curly apostrophe in "won’t".
+- **Exclusion lists were read without their lead-in.** "Vandalism ... remains covered" passed on
+  an item from a "We do not cover" list. A list item is now read with the sentence that
+  introduces it, and an item whose lead-in isn't in the passage backs no claim about cover.
+
+25 regression tests pin these down. Over the 48 captured answers, the same 3 are flagged as
+before, and 46 keep a citation. Still open, and written down as limits: signs in parentheses (a
+decrease written as an increase), a comparative year inside a row's label, column groups in
+plain text, and section numbers.

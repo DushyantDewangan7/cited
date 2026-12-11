@@ -99,9 +99,12 @@ for each answer, and every run are in [`eval/`](eval/README.md).
   database or Redis to keep consistent. Search is exact over one user's passages, which is fast
   at this size; an HNSW index with iterative scans is the next step at scale.
 - **The server checks citations; the model doesn't get the last word.** Checks are lexical:
-  numbers, words and negation must match, so a wrong figure or an unrelated passage is caught.
-  A paraphrase that changes meaning without changing those can slip through, and some correct
-  sentences get flagged. Flagged sentences are shown as unverified, never hidden.
+  numbers, words, negation and direction must match, and a table figure must sit in the column of
+  the year the answer gives it. A table row is read with its header, its table's title and the
+  section it sits in, and a list item with the sentence that introduces it. A paraphrase that
+  changes meaning without changing those can still slip through, for example a decrease shown in
+  parentheses described as an increase. Some correct sentences get flagged. Flagged sentences are
+  shown as unverified, never hidden.
 - **Refuse early, on similarity.** Reciprocal-rank scores only order results: the top one is
   always between 1/61 and 2/61, so they can't tell answerable from unanswerable. The gate reads
   cosine similarity instead. The model can still refuse when the passages don't answer.
