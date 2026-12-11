@@ -1,0 +1,152 @@
+import type { ChatEvent, MessageDto } from '@cited/shared';
+import type { Express } from 'express';
+import { beforeEach, describe, expect, it } from 'vitest';
+import { createAnswerer } from '../src/ai/answer';
+import { createHashEmbedder } from '../src/ai/embeddings';
+import type { LlmRequest } from '../src/ai/llm';
+import { createRewriter } from '../src/ai/rewrite';
+import { createDiskStore } from '../src/files/store';
+import { processNextJob } from '../src/ingest/worker';
+import { ask, fakeLlm, isRewrite } from './fakes';
+import { makePdf, signedIn } from './fixtures';
+import { makeApp, resetDb, testConfig } from './helpers';
+
+async function setup(reply: (req: LlmRequest) => string | Error) {
+  const llm = fakeLlm(reply);
+  const config = testConfig();
+  const { app, deps } = await makeApp({
+    config,
+    store: createDiskStore(config.FILES_DIR),
+    embedder: createHashEmbedder(),
+    answerer: createAnswerer(llm),
+    rewriter: createRewriter(llm),
+  });
+  return { app, deps, llm };
+}
+
+async function withPolicy(
+  app: Express,
+  deps: Awaited<ReturnType<typeof setup>>['deps'],
+  email: string,
+) {
+  const user = await signedIn(app, email);
+  const pdf = await makePdf([
+    ['Home insurance policy', 'The flood deductible is 2,500 per claim.'],
+  ]);
+  const up = await user.agent.post('/documents').attach('file', pdf, 'Policy.pdf');
+  await processNextJob(deps, 'w');
+  const chat = await user.agent.post('/chats').send({});
+  return { ...user, documentId: up.body.document.id as string, chatId: chat.body.id as string };
+}
+
+const done = (events: ChatEvent[]) =>
+  (events.find((e) => e.type === 'done') as { message: MessageDto } | undefined)?.message;
+
+describe('asking questions', () => {
+  beforeEach(resetDb);
+
+  it('streams the answer, then saves it with verified citations', async () => {
+    const { app, deps, llm } = await setup(() => 'The flood deductible is 2,500 per claim [1].');
+    const { agent, chatId, documentId } = await withPolicy(app, deps, 'a@example.com');
+
+    const { status, events } = await ask(agent, chatId, {
+      content: 'What is the flood deductible?',
+    });
+    expect(status).toBe(200);
+    const types = events.map((e) => e.type);
+    expect(types[0]).toBe('status');
+    expect(types.indexOf('sources')).toBeLessThan(types.indexOf('text'));
+    expect(types.at(-1)).toBe('done');
+    const streamed = events.flatMap((e) => (e.type === 'text' ? [e.text] : [])).join('');
+    expect(streamed).toBe('The flood deductible is 2,500 per claim [1].');
+
+    const message = done(events);
+    expect(message).toMatchObject({ role: 'assistant', status: 'answered', model: 'fake-model' });
+    expect(message?.blocks).toEqual([
+      { text: 'The flood deductible is 2,500 per claim.', citations: [1], flag: null },
+    ]);
+    expect(message?.citations[0]).toMatchObject({
+      n: 1,
+      documentId,
+      title: 'Policy.pdf',
+      pageStart: 1,
+      citedText: 'The flood deductible is 2,500 per claim.',
+      superseded: false,
+    });
+    expect(llm.requests.filter((r) => !isRewrite(r))).toHaveLength(1);
+
+    const history = await agent.get(`/chats/${chatId}/messages`);
+    expect(history.body.map((m: MessageDto) => m.role)).toEqual(['user', 'assistant']);
+    expect(history.body[1]).toEqual(message);
+  });
+
+  it('refuses an unrelated question without calling the model', async () => {
+    const { app, deps, llm } = await setup(() => 'should not be called');
+    const { agent, chatId } = await withPolicy(app, deps, 'a@example.com');
+    const { events } = await ask(agent, chatId, { content: 'Recipe for banana bread' });
+    expect(events.map((e) => e.type)).toEqual(['status', 'refusal', 'done']);
+    expect(done(events)).toMatchObject({ status: 'refused', citations: [] });
+    expect(llm.requests).toHaveLength(0);
+  });
+
+  it("saves the model's own refusal as a refusal, with the closest passages", async () => {
+    const { app, deps } = await setup(
+      () => "I couldn't find this in your documents. The policy covers flood claims [1].",
+    );
+    const { agent, chatId } = await withPolicy(app, deps, 'a@example.com');
+    const { events } = await ask(agent, chatId, {
+      content: 'Is the flood deductible waived for pensioners?',
+    });
+    const message = done(events);
+    expect(message?.status).toBe('refused');
+    expect(message?.passages?.length).toBeGreaterThan(0);
+  });
+
+  it('flags a sentence whose number the cited passage does not contain', async () => {
+    const { app, deps } = await setup(() => 'The flood deductible is 9,999 per claim [1].');
+    const { agent, chatId } = await withPolicy(app, deps, 'a@example.com');
+    const { events } = await ask(agent, chatId, { content: 'What is the flood deductible?' });
+    const message = done(events);
+    expect(message?.blocks?.[0]?.flag).toBe('unsupported');
+    expect(message?.citations).toEqual([]);
+  });
+
+  it('rewrites a follow-up into a standalone question using the conversation', async () => {
+    const { app, deps, llm } = await setup((req) =>
+      isRewrite(req)
+        ? 'What is the flood deductible per claim?'
+        : 'The flood deductible is 2,500 per claim [1].',
+    );
+    const { agent, chatId } = await withPolicy(app, deps, 'a@example.com');
+    await ask(agent, chatId, { content: 'What is the flood deductible?' });
+    await ask(agent, chatId, { content: 'And per claim?' });
+    const rewrite = llm.requests.find(isRewrite);
+    expect(rewrite?.prompt).toContain('User: What is the flood deductible?');
+    expect(rewrite?.prompt).toContain('Latest question: And per claim?');
+  });
+
+  it('reports a failure and saves the message as an error', async () => {
+    const { app, deps } = await setup(() => new Error('all providers down'));
+    const { agent, chatId } = await withPolicy(app, deps, 'a@example.com');
+    const { events } = await ask(agent, chatId, { content: 'What is the flood deductible?' });
+    expect(events.some((e) => e.type === 'error')).toBe(true);
+    expect(done(events)?.status).toBe('error');
+  });
+
+  it('rejects a question over 2,000 characters', async () => {
+    const { app, deps } = await setup(() => 'x');
+    const { agent, chatId } = await withPolicy(app, deps, 'a@example.com');
+    const { status, json } = await ask(agent, chatId, { content: 'a'.repeat(2001) });
+    expect(status).toBe(400);
+    expect(json?.error).toBe('invalid_body');
+  });
+
+  it("lists a user's chats newest first, titled by their first question", async () => {
+    const { app, deps } = await setup(() => 'The flood deductible is 2,500 per claim [1].');
+    const { agent, chatId } = await withPolicy(app, deps, 'a@example.com');
+    await ask(agent, chatId, { content: 'What is the flood deductible?' });
+    const chats = await agent.get('/chats');
+    expect(chats.body).toHaveLength(1);
+    expect(chats.body[0]).toMatchObject({ id: chatId, title: 'What is the flood deductible?' });
+  });
+});

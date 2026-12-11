@@ -1,31 +1,43 @@
-import OpenAI from 'openai';
+import type { GoogleGenAI } from '@google/genai';
+
+export type EmbedKind = 'document' | 'query';
 
 /** Turns text into vectors. One model per index, never mixed: versions record which one they used. */
 export interface Embedder {
+  /** Recorded on every indexed version; retrieval only searches versions with the current value. */
   readonly model: string;
   readonly dims: number;
-  embed(texts: string[]): Promise<number[][]>;
+  embed(texts: string[], kind?: EmbedKind): Promise<number[][]>;
 }
 
 const DIMS = 1536;
-const BATCH = 96;
+const BATCH = 100;
 
-export function createOpenAIEmbedder(apiKey: string, model: string): Embedder {
-  const client = new OpenAI({ apiKey, maxRetries: 4, timeout: 60_000 });
+/**
+ * Gemini embeddings at 1536 dimensions. Passages and questions are embedded as such
+ * (RETRIEVAL_DOCUMENT / RETRIEVAL_QUERY), which Gemini tunes for search.
+ */
+export function createGeminiEmbedder(ai: GoogleGenAI, model: string, dims = DIMS): Embedder {
   return {
-    model,
-    dims: DIMS,
-    async embed(texts) {
+    model: `${model}@${dims}`,
+    dims,
+    async embed(texts, kind = 'document') {
       const out: number[][] = [];
       for (let i = 0; i < texts.length; i += BATCH) {
-        const input = texts.slice(i, i + BATCH).map((t) => t.trim() || '(empty)');
-        const res = await client.embeddings.create({ model, input, encoding_format: 'float' });
-        for (const d of [...res.data].sort((a, b) => a.index - b.index)) {
-          if (d.embedding.length !== DIMS) {
-            throw new Error(`${model} returned ${d.embedding.length} dimensions, expected ${DIMS}`);
-          }
-          out.push(d.embedding);
+        const batch = texts.slice(i, i + BATCH).map((t) => t.trim() || '(empty)');
+        const res = await ai.models.embedContent({
+          model,
+          contents: batch,
+          config: {
+            outputDimensionality: dims,
+            taskType: kind === 'query' ? 'RETRIEVAL_QUERY' : 'RETRIEVAL_DOCUMENT',
+          },
+        });
+        const vectors = (res.embeddings ?? []).map((e) => e.values ?? []);
+        if (vectors.length !== batch.length || vectors.some((v) => v.length !== dims)) {
+          throw new Error(`${model} returned an unexpected embedding shape`);
         }
+        out.push(...vectors);
       }
       return out;
     },

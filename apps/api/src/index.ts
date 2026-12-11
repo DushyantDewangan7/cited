@@ -1,5 +1,16 @@
 import { createServer } from 'node:http';
-import { createHashEmbedder, createOpenAIEmbedder, type Embedder } from './ai/embeddings';
+import Anthropic from '@anthropic-ai/sdk';
+import { GoogleGenAI } from '@google/genai';
+import { createAnswerer } from './ai/answer';
+import { createGeminiEmbedder, createHashEmbedder, type Embedder } from './ai/embeddings';
+import {
+  anthropicCompatibleProvider,
+  createLlmChain,
+  geminiProvider,
+  type LlmProvider,
+  parseChain,
+} from './ai/llm';
+import { createRewriter } from './ai/rewrite';
 import { type AppDeps, createApp } from './app';
 import { loadConfig } from './config';
 import { createDb } from './db/client';
@@ -12,31 +23,42 @@ loadDotEnv();
 const config = loadConfig();
 const { db, pool } = createDb(config.DATABASE_URL);
 
-function unavailable<T extends object>(name: string): T {
-  return new Proxy({} as T, {
-    get() {
-      throw new Error(`${name} is not wired yet`);
-    },
-  });
-}
+const gemini = config.GEMINI_API_KEY ? new GoogleGenAI({ apiKey: config.GEMINI_API_KEY }) : null;
+// Explicit base URL: the SDK would otherwise read ANTHROPIC_BASE_URL on its own.
+const glm =
+  config.USE_LITELM && config.GLM_PROXY_URL && config.GLM_PROXY_KEY
+    ? new Anthropic({ apiKey: config.GLM_PROXY_KEY, baseURL: config.GLM_PROXY_URL, maxRetries: 1 })
+    : null;
 
 let embedder: Embedder;
-if (config.OPENAI_API_KEY) {
-  embedder = createOpenAIEmbedder(config.OPENAI_API_KEY, config.EMBEDDING_MODEL);
+if (gemini) {
+  embedder = createGeminiEmbedder(gemini, config.GEMINI_EMBEDDING_MODEL);
 } else {
   embedder = createHashEmbedder();
   log.warn('embeddings_offline', {
-    note: 'OPENAI_API_KEY is not set; using offline hash embeddings. Search quality will be poor.',
+    note: 'GEMINI_API_KEY is not set; using offline hash embeddings',
   });
 }
+
+const providers: LlmProvider[] = parseChain(config.LLM_CHAIN).flatMap(({ kind, model }) => {
+  if (kind === 'gemini') return gemini ? [geminiProvider(gemini, model)] : [];
+  return glm ? [anthropicCompatibleProvider(glm, model)] : [];
+});
+if (providers.length === 0)
+  log.warn('no_answer_models', { note: 'answers will fail until a key is set' });
+log.info('answer_chain', { models: providers.map((p) => p.id).join(' > ') });
+const llm = createLlmChain(providers, {
+  firstTokenTimeoutMs: config.LLM_FIRST_TOKEN_TIMEOUT_MS,
+  onSkip: (model, reason) => log.warn('llm_fallback', { model, reason }),
+});
 
 const deps: AppDeps = {
   config,
   db,
   store: createDiskStore(config.FILES_DIR),
   embedder,
-  answerer: unavailable('answerer'),
-  rewriter: unavailable('rewriter'),
+  answerer: createAnswerer(llm),
+  rewriter: createRewriter(llm),
 };
 
 const server = createServer(createApp(deps));

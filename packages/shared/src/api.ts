@@ -81,6 +81,98 @@ export type DocumentDto = {
 
 export type UploadResultDto = { document: DocumentDto; version: DocumentVersionDto };
 
+// ---------- Chat ----------
+
+/** The exact sentence every refusal starts with, whether the gate or the model refused. */
+export const REFUSAL_SENTENCE = "I couldn't find this in your documents.";
+
+function normalize(text: string): string {
+  return text.replace(/[‘’]/g, "'").toLowerCase().replace(/\s+/g, ' ').trim();
+}
+
+/** True when an answer is a refusal, tolerating curly apostrophes and spacing. */
+export function isRefusal(text: string): boolean {
+  return normalize(text).startsWith(normalize(REFUSAL_SENTENCE).replace(/\.$/, ''));
+}
+
+export const AskBody = z.object({
+  content: z
+    .string()
+    .trim()
+    .min(1, 'Type a question.')
+    .max(2000, 'Keep questions under 2,000 characters.'),
+  /** Ask about one document instead of all of them. */
+  documentId: z.uuid().optional(),
+});
+export type AskBody = z.infer<typeof AskBody>;
+
+export type ChatDto = { id: string; title: string; createdAt: string; updatedAt: string };
+
+/** A passage the answer was given to work from, numbered [1], [2]… in the order sent. */
+export type PassageDto = {
+  chunkId: string;
+  documentId: string;
+  versionId: string;
+  versionNo: number;
+  title: string;
+  pageStart: number | null;
+  pageEnd: number | null;
+  headingPath: string | null;
+  content: string;
+  similarity: number;
+};
+
+/** A citation that passed verification: the passage, and the sentence in it that supports the claim. */
+export type CitationDto = {
+  n: number;
+  documentId: string;
+  versionId: string;
+  versionNo: number;
+  chunkId: string | null;
+  title: string;
+  pageStart: number | null;
+  pageEnd: number | null;
+  /** Copied verbatim from the passage, never written by the model. */
+  citedText: string;
+  /** The cited version has since been replaced by a newer one. */
+  superseded: boolean;
+};
+
+/**
+ * One sentence (or list line) of an answer. `flag` marks text the reader shouldn't take on trust:
+ * `uncited` states something without a source; `unsupported` cites a passage that doesn't back it.
+ */
+export type AnswerBlock = {
+  text: string;
+  citations: number[];
+  flag: 'uncited' | 'unsupported' | null;
+};
+
+export type MessageStatus = 'answered' | 'refused' | 'error' | 'redacted';
+
+export type MessageDto = {
+  id: string;
+  role: 'user' | 'assistant';
+  content: string;
+  status: MessageStatus | null;
+  blocks: AnswerBlock[] | null;
+  citations: CitationDto[];
+  /** For refusals: the closest passages found, shown as "not a match". */
+  passages: PassageDto[] | null;
+  /** Which model wrote the answer. */
+  model: string | null;
+  createdAt: string;
+};
+
+/** Server-sent events of POST /chats/:id/messages, in order. */
+export type ChatEvent =
+  | { type: 'status'; stage: 'searching' | 'answering' }
+  | { type: 'sources'; passages: PassageDto[] }
+  | { type: 'text'; text: string }
+  | { type: 'refusal'; passages: PassageDto[] }
+  | { type: 'done'; message: MessageDto }
+  | { type: 'error'; error: string };
+
 /** Body of every non-2xx JSON response from the API. */
 export type ApiErrorBody = {
   error: string;

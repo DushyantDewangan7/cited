@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-const optionalSecret = z
+const optional = z
   .string()
   .trim()
   .optional()
@@ -14,11 +14,24 @@ const schema = z.object({
   FILES_DIR: z.string().min(1).default('./data/files'),
   COOKIE_SECURE: z.stringbool().default(false),
   TRUST_PROXY: z.string().default('loopback'),
-  ANTHROPIC_API_KEY: optionalSecret,
-  OPENAI_API_KEY: optionalSecret,
-  ANSWER_MODEL: z.string().min(1).default('claude-sonnet-5-5'),
-  EMBEDDING_MODEL: z.string().min(1).default('text-embedding-3-small'),
-  GATE_MIN_SIMILARITY: z.coerce.number().min(0).max(1).default(0.3),
+
+  // Gemini: embeddings, and the first models in the answer chain.
+  GEMINI_API_KEY: optional,
+  GEMINI_EMBEDDING_MODEL: z.string().min(1).default('gemini-embedding-001'),
+  // GLM behind a LiteLLM proxy that speaks the Anthropic Messages API. Read from GLM_PROXY_*,
+  // or from the ANTHROPIC_* names an existing LiteLLM setup already uses.
+  USE_LITELM: z.stringbool().default(true),
+  GLM_PROXY_URL: optional.pipe(z.url().optional()),
+  GLM_PROXY_KEY: optional,
+  // Models tried in order for answers: <provider>:<model>, comma separated.
+  LLM_CHAIN: z
+    .string()
+    .min(1)
+    .default('gemini:gemini-3.8-flash,glm:glm-5,gemini:gemini-3.5-flash-lite'),
+  LLM_FIRST_TOKEN_TIMEOUT_MS: z.coerce.number().int().positive().default(15_000),
+
+  // Refusal gate: the best passage must be at least this similar to the question (cosine).
+  GATE_MIN_SIMILARITY: z.coerce.number().min(0).max(1).default(0.6),
   MAX_UPLOAD_MB: z.coerce.number().positive().default(25),
   MAX_PDF_PAGES: z.coerce.number().int().positive().default(500),
   WORKER_CONCURRENCY: z.coerce.number().int().min(1).max(8).default(2),
@@ -29,7 +42,11 @@ const schema = z.object({
 export type Config = z.infer<typeof schema>;
 
 export function loadConfig(env: Record<string, string | undefined> = process.env): Config {
-  const parsed = schema.safeParse(env);
+  const parsed = schema.safeParse({
+    ...env,
+    GLM_PROXY_URL: env.GLM_PROXY_URL || env.ANTHROPIC_BASE_URL,
+    GLM_PROXY_KEY: env.GLM_PROXY_KEY || env.ANTHROPIC_API_KEY,
+  });
   if (!parsed.success) {
     const problems = parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`);
     throw new Error(`Invalid configuration:\n  ${problems.join('\n  ')}`);

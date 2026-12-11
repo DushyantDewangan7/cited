@@ -1,0 +1,182 @@
+import type Anthropic from '@anthropic-ai/sdk';
+import type { GoogleGenAI } from '@google/genai';
+
+export type LlmRequest = {
+  system: string;
+  prompt: string;
+  maxTokens: number;
+  signal?: AbortSignal;
+};
+
+/** One model behind one API. Streams text pieces; throws when it can't answer. */
+export interface LlmProvider {
+  readonly id: string;
+  stream(req: LlmRequest, signal: AbortSignal): AsyncIterable<string>;
+}
+
+/** A chain of providers that behaves like one model. */
+export interface Llm {
+  stream(req: LlmRequest): AsyncGenerator<{ model: string; text: string }>;
+  complete(req: LlmRequest): Promise<{ text: string; model: string }>;
+}
+
+export class LlmUnavailableError extends Error {
+  constructor(readonly causes: unknown[]) {
+    super('No model provider could answer');
+  }
+}
+
+class FirstTokenTimeout extends Error {}
+
+function isRateLimit(err: unknown): boolean {
+  return (err as { status?: number })?.status === 429;
+}
+
+/**
+ * Tries providers in order. A provider is skipped when it fails, returns nothing, or sends no
+ * text within `firstTokenTimeoutMs`; a rate-limited one sits out `cooldownMs`. Once text has
+ * started flowing the chain is committed to that provider: a later failure is an error, never a
+ * silent switch to a different model halfway through an answer.
+ */
+export function createLlmChain(
+  providers: LlmProvider[],
+  opts: {
+    firstTokenTimeoutMs: number;
+    cooldownMs?: number;
+    now?: () => number;
+    /** Called when a provider is passed over: 'timeout', 'rate_limited', or the error's name. */
+    onSkip?: (providerId: string, reason: string) => void;
+  },
+): Llm {
+  const cooldownMs = opts.cooldownMs ?? 60_000;
+  const now = opts.now ?? Date.now;
+  const coolingUntil = new Map<string, number>();
+
+  async function* stream(req: LlmRequest): AsyncGenerator<{ model: string; text: string }> {
+    const failures: unknown[] = [];
+    for (const provider of providers) {
+      if ((coolingUntil.get(provider.id) ?? 0) > now()) continue;
+      const attempt = new AbortController();
+      const relay = () => attempt.abort();
+      req.signal?.addEventListener('abort', relay);
+      const it = provider.stream(req, attempt.signal)[Symbol.asyncIterator]();
+      let first: IteratorResult<string>;
+      let timer: NodeJS.Timeout | undefined;
+      try {
+        first = await Promise.race([
+          (async () => {
+            let r = await it.next();
+            while (!r.done && !r.value) r = await it.next();
+            return r;
+          })(),
+          new Promise<never>((_, reject) => {
+            timer = setTimeout(() => reject(new FirstTokenTimeout()), opts.firstTokenTimeoutMs);
+          }),
+        ]);
+        if (first.done) throw new Error(`${provider.id} returned an empty answer`);
+      } catch (err) {
+        attempt.abort();
+        req.signal?.removeEventListener('abort', relay);
+        if (req.signal?.aborted) throw err;
+        if (isRateLimit(err)) coolingUntil.set(provider.id, now() + cooldownMs);
+        opts.onSkip?.(
+          provider.id,
+          err instanceof FirstTokenTimeout
+            ? 'timeout'
+            : isRateLimit(err)
+              ? 'rate_limited'
+              : ((err as Error)?.name ?? 'Error'),
+        );
+        failures.push(err);
+        continue;
+      } finally {
+        clearTimeout(timer);
+      }
+      try {
+        yield { model: provider.id, text: first.value };
+        for (let r = await it.next(); !r.done; r = await it.next()) {
+          if (r.value) yield { model: provider.id, text: r.value };
+        }
+        return;
+      } finally {
+        req.signal?.removeEventListener('abort', relay);
+      }
+    }
+    throw new LlmUnavailableError(failures);
+  }
+
+  return {
+    stream,
+    async complete(req) {
+      let text = '';
+      let model = '';
+      for await (const chunk of stream(req)) {
+        text += chunk.text;
+        model = chunk.model;
+      }
+      return { text, model };
+    },
+  };
+}
+
+/** Gemini through Google's SDK. Thinking is off: it adds seconds and these tasks don't need it. */
+export function geminiProvider(ai: GoogleGenAI, model: string): LlmProvider {
+  return {
+    id: model,
+    async *stream(req, signal) {
+      const response = await ai.models.generateContentStream({
+        model,
+        contents: [{ role: 'user', parts: [{ text: req.prompt }] }],
+        config: {
+          systemInstruction: req.system,
+          maxOutputTokens: req.maxTokens,
+          thinkingConfig: { thinkingBudget: 0 },
+          abortSignal: signal,
+        },
+      });
+      for await (const chunk of response) {
+        const text = chunk.text;
+        if (text) yield text;
+      }
+    },
+  };
+}
+
+/** A model behind an Anthropic-compatible endpoint, such as GLM through a LiteLLM proxy. */
+export function anthropicCompatibleProvider(client: Anthropic, model: string): LlmProvider {
+  return {
+    id: model,
+    async *stream(req, signal) {
+      const stream = client.messages.stream(
+        {
+          model,
+          max_tokens: req.maxTokens,
+          system: req.system,
+          messages: [{ role: 'user', content: req.prompt }],
+        },
+        { signal },
+      );
+      for await (const event of stream) {
+        if (event.type === 'content_block_delta' && event.delta.type === 'text_delta') {
+          if (event.delta.text) yield event.delta.text;
+        }
+      }
+    },
+  };
+}
+
+/** "gemini:gemini-3.8-flash,glm:glm-5" → [{ kind: 'gemini', model }, …]. */
+export function parseChain(spec: string): { kind: 'gemini' | 'glm'; model: string }[] {
+  return spec
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean)
+    .map((entry) => {
+      const [kind, ...rest] = entry.split(':');
+      const model = rest.join(':').trim();
+      if ((kind !== 'gemini' && kind !== 'glm') || !model) {
+        throw new Error(`LLM_CHAIN entry "${entry}" must look like gemini:<model> or glm:<model>`);
+      }
+      return { kind, model };
+    });
+}

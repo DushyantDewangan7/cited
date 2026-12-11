@@ -4,6 +4,7 @@ import type { Answerer } from './ai/answer';
 import type { Embedder } from './ai/embeddings';
 import type { QueryRewriter } from './ai/rewrite';
 import { authRouter } from './auth/routes';
+import { chatRouter } from './chat/routes';
 import type { Config } from './config';
 import type { Db } from './db/client';
 import { documentsRouter } from './documents/routes';
@@ -42,6 +43,7 @@ export function createApp(deps: AppDeps): Express {
 
   app.use('/auth', authRouter(deps));
   app.use('/documents', documentsRouter(deps));
+  app.use('/chats', chatRouter(deps));
 
   app.use(notFound);
   app.use(errorHandler);

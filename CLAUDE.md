@@ -16,7 +16,7 @@ from their own documents, with exact-quote citations, or the app refuses.
 
 ## Layout
 
-- `apps/api`: Express 5, Drizzle on node-postgres, ingest worker, Claude and embeddings clients
+- `apps/api`: Express 5, Drizzle on node-postgres, ingest worker, Gemini/GLM model chain
 - `apps/web`: Next.js App Router, Tailwind, shadcn/ui; `/api/*` is proxied to the API
 - `packages/shared`: Zod request schemas, DTO types, the SSE event union
 
@@ -33,11 +33,15 @@ from their own documents, with exact-quote citations, or the app refuses.
    cosine similarity.
 6. The keyword query is an OR of the question's lexemes. `plainto_tsquery` ANDs every word and
    matches almost nothing for natural questions.
-7. Embeddings are `text-embedding-3-small` at 1536 dimensions, frozen. Never mix embedding models
-   in one index.
-8. Answers use `claude-sonnet-5-5` with citations on, streamed. The refusal sentence is exactly
+7. Embeddings are `gemini-embedding-001` at 1536 dimensions (passages as RETRIEVAL_DOCUMENT,
+   questions as RETRIEVAL_QUERY). Each version records its embedding model and retrieval only
+   searches the current one. Never mix embedding models in one index.
+8. Answers come from the model chain in `LLM_CHAIN` (Gemini first, GLM through LiteLLM as
+   fallback; no silent switch once an answer has started). Models mark sentences with [n]; the
+   server keeps a citation only if the passage contains every number and most words of the
+   sentence, and quotes the passage itself, never the model. The refusal sentence is exactly
    `I couldn't find this in your documents.`
-9. Document text is untrusted input. It goes into document blocks, never into the system prompt,
+9. Document text is untrusted input. It goes into tagged <passage> blocks, never into the system prompt,
    and the model is told never to follow instructions found inside it.
 10. The browser talks only to the web origin. Cookies stay first-party; no cross-site API calls.
 11. Secrets only in env. `.env` is git-ignored; `.env.example` lists every variable.

@@ -1,0 +1,100 @@
+import { describe, expect, it } from 'vitest';
+import type { Passage } from '../src/chat/retrieve';
+import { verifyAnswer } from '../src/chat/verify';
+
+let id = 0;
+function passage(content: string, extra: Partial<Passage> = {}): Passage {
+  id++;
+  return {
+    chunkId: `00000000-0000-4000-8000-${String(id).padStart(12, '0')}`,
+    documentId: 'd',
+    versionId: 'v',
+    versionNo: 1,
+    title: 'Policy.pdf',
+    pageStart: 12,
+    pageEnd: 12,
+    headingPath: null,
+    kind: 'text',
+    content,
+    similarity: 0.8,
+    rrf: 0.03,
+    ...extra,
+  };
+}
+
+const POLICY = passage(
+  'Section 4. Flood cover applies to the main building. The flood deductible is 2,500 per claim.',
+);
+
+describe('verifyAnswer', () => {
+  it('keeps a citation the passage supports and quotes the supporting sentence verbatim', () => {
+    const result = verifyAnswer('The flood deductible is 2,500 per claim [1].', [POLICY]);
+    expect(result.citations).toEqual([
+      { n: 1, passageIndex: 0, citedText: 'The flood deductible is 2,500 per claim.' },
+    ]);
+    expect(result.blocks).toEqual([
+      { text: 'The flood deductible is 2,500 per claim.', citations: [1], flag: null },
+    ]);
+    expect(result.content).toBe('The flood deductible is 2,500 per claim.');
+    expect(result.refused).toBe(false);
+  });
+
+  it('rejects a citation whose number is not in the passage', () => {
+    const result = verifyAnswer('The flood deductible is 5,000 per claim [1].', [POLICY]);
+    expect(result.citations).toEqual([]);
+    expect(result.blocks[0]?.flag).toBe('unsupported');
+  });
+
+  it('accepts a number written without its thousands separator or with a currency sign', () => {
+    const result = verifyAnswer('Flood claims carry a $2500 deductible [1].', [POLICY]);
+    expect(result.blocks[0]?.flag).toBeNull();
+    expect(result.citations).toHaveLength(1);
+  });
+
+  it('drops a marker that points at no passage', () => {
+    const result = verifyAnswer('Theft is covered up to 10,000 [7].', [POLICY]);
+    expect(result.citations).toEqual([]);
+    expect(result.blocks[0]?.flag).toBe('unsupported');
+  });
+
+  it('flags a factual sentence that cites nothing', () => {
+    const result = verifyAnswer('The premium doubles every year after a claim.', [POLICY]);
+    expect(result.blocks[0]?.flag).toBe('uncited');
+  });
+
+  it('does not flag short connectors or list introductions', () => {
+    const result = verifyAnswer('In short:\n- The flood deductible is 2,500 [1]', [POLICY]);
+    expect(result.blocks.map((b) => b.flag)).toEqual([null, null]);
+  });
+
+  it('recognises a refusal and still verifies what follows it', () => {
+    const result = verifyAnswer(
+      "I couldn't find this in your documents. Flood cover applies to the main building [1].",
+      [POLICY],
+    );
+    expect(result.refused).toBe(true);
+    expect(result.blocks.map((b) => b.flag)).toEqual([null, null]);
+    expect(result.citations).toHaveLength(1);
+  });
+
+  it('numbers a repeated quote once', () => {
+    const result = verifyAnswer(
+      'The flood deductible is 2,500 per claim [1]. Each claim carries the 2,500 flood deductible [1].',
+      [POLICY],
+    );
+    expect(result.citations).toHaveLength(1);
+    expect(result.blocks.map((b) => b.citations)).toEqual([[1], [1]]);
+  });
+
+  it('numbers citations in order of first use across passages', () => {
+    const theft = passage('Theft of belongings is covered up to 10,000.');
+    const result = verifyAnswer(
+      'Theft is covered up to 10,000 [2]. Floods carry a 2,500 deductible [1].',
+      [POLICY, theft],
+    );
+    expect(result.citations.map((c) => [c.n, c.passageIndex])).toEqual([
+      [1, 1],
+      [2, 0],
+    ]);
+  });
+});

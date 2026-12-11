@@ -1,6 +1,6 @@
 // Drizzle definitions mirroring db/migrations/0002_schema.sql. The generated `chunks.tsv`
 // column is left out on purpose: it is only read by raw SQL in retrieval.
-import type { ParseReport, VersionStatus } from '@cited/shared';
+import type { AnswerBlock, MessageStatus, ParseReport, VersionStatus } from '@cited/shared';
 import {
   bigint,
   integer,
@@ -86,7 +86,6 @@ export const chats = pgTable('chats', {
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 });
 
-export type StoredBlock = { text: string; citations: number[] };
 export type PassageRef = { chunkId: string; similarity: number };
 
 export const messages = pgTable('messages', {
@@ -95,9 +94,10 @@ export const messages = pgTable('messages', {
   chatId: uuid('chat_id').notNull(),
   role: text('role').$type<'user' | 'assistant'>().notNull(),
   content: text('content').notNull(),
-  status: text('status').$type<'answered' | 'refused' | 'error' | 'redacted'>(),
-  blocks: jsonb('blocks').$type<StoredBlock[]>(),
+  status: text('status').$type<MessageStatus>(),
+  blocks: jsonb('blocks').$type<AnswerBlock[]>(),
   passageRefs: jsonb('passage_refs').$type<PassageRef[]>(),
+  model: text('model'),
   createdAt: createdAt(),
 });
 

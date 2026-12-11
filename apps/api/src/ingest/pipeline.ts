@@ -67,7 +67,12 @@ export async function runIngest(deps: IngestDeps, job: IngestJob): Promise<'done
   for (let i = 0; i < drafts.length; i += EMBED_BATCH) {
     const batch = drafts.slice(i, i + EMBED_BATCH);
     try {
-      vectors.push(...(await embedder.embed(batch.map((c) => embeddingInput(target.filename, c)))));
+      vectors.push(
+        ...(await embedder.embed(
+          batch.map((c) => embeddingInput(target.filename, c)),
+          'document',
+        )),
+      );
     } catch (err) {
       throw new IngestError('embedding_failed', true, err);
     }
