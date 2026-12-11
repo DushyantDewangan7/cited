@@ -147,8 +147,12 @@ build_and_push() {
   echo "Applying database migrations..."
   MIGRATION_DATABASE_URL="$(param MIGRATION_DATABASE_URL)" DATABASE_URL="$(param DATABASE_URL)" \
     docker run --rm -e MIGRATION_DATABASE_URL -e DATABASE_URL "$tag" node dist/migrate.js
-  aws ecr get-login-password | docker login --username AWS --password-stdin \
+  # Captured first: Docker on Windows reads an empty password from a pipe still being written.
+  local password
+  password=$(aws ecr get-login-password)
+  printf '%s' "$password" | docker login --username AWS --password-stdin \
     "${ACCOUNT}.dkr.ecr.${REGION}.amazonaws.com" >/dev/null
+  unset password
   docker push --quiet "$tag" >/dev/null
   IMAGE="${ECR_URI}@$(aws ecr describe-images --repository-name "$ECR_REPO" \
     --image-ids imageTag="$sha" --query 'imageDetails[0].imageDigest' --output text)"

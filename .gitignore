@@ -20,3 +20,4 @@ eval/docs/
 
 # Local agent state (worktrees made by coding agents)
 .claude/
+.neon

@@ -6,6 +6,7 @@
 #   git clone https://github.com/DushyantDewangan7/cited.git && cd cited/deploy/aws-serverless
 #   bash setup.sh                      # asks for each key (input hidden)
 #   bash setup.sh --from-env ../../.env  # reads GEMINI_API_KEY, the GLM proxy and NEON_DATABASE_URL
+#                                        # (or NEON_CONN)
 #                                        # from a .env file, asking only for what it lacks
 #   bash setup.sh --reset              # replace stored keys
 #
@@ -78,8 +79,12 @@ fi
 
 if ! has_param MIGRATION_DATABASE_URL || [ "$RESET" = 1 ]; then
   neon=""
-  # A .env file may hold it as NEON_DATABASE_URL (never the local database's own URLs).
-  [ -z "$ENV_FILE" ] || neon=$(env_value "$ENV_FILE" NEON_DATABASE_URL)
+  # A .env file may hold it as NEON_DATABASE_URL or NEON_CONN (never the local database's own
+  # URLs, which are DATABASE_URL there).
+  if [ -n "$ENV_FILE" ]; then
+    neon=$(env_value "$ENV_FILE" NEON_DATABASE_URL)
+    [ -n "$neon" ] || neon=$(env_value "$ENV_FILE" NEON_CONN)
+  fi
   if [ -n "$neon" ]; then
     echo "Neon connection string read from ${ENV_FILE} (not shown)."
   else
