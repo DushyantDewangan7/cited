@@ -247,3 +247,9 @@ export type ApiErrorBody = {
   fields?: Record<string, string>;
   [extra: string]: unknown;
 };
+
+/**
+ * The header the web app's proxy sends the API's secret in. Deployed, the API's address is
+ * public, and it answers only requests that carry the secret.
+ */
+export const PROXY_HEADER = 'x-cited-proxy';

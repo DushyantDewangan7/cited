@@ -1,3 +1,4 @@
+import { PROXY_HEADER } from '@cited/shared';
 import type { NextRequest } from 'next/server';
 
 // Same-origin proxy: the browser only ever talks to this app, so the session cookie is
@@ -6,11 +7,14 @@ import type { NextRequest } from 'next/server';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
-// On Vercel a function stops after its limit; an answer streams for well under a minute, but a
-// slow model fallback can take longer. 300 s is the Hobby plan's maximum.
+// Hosts stop server code after a limit (Amplify: 60 s, whatever this asks). An answer streams for
+// well under a minute, but a slow model fallback can take longer; 300 s is Vercel Hobby's maximum.
 export const maxDuration = 300;
 
-const API_URL = process.env.API_INTERNAL_URL ?? 'http://localhost:4000';
+// A trailing slash (as a Lambda function URL is printed) would make every path "//path".
+const API_URL = (process.env.API_INTERNAL_URL ?? 'http://localhost:4000').replace(/\/+$/, '');
+// Deployed, the API's address is public and answers only requests carrying this secret.
+const PROXY_SECRET = process.env.PROXY_SECRET;
 
 const REQUEST_HEADERS = [
   'accept',
@@ -41,6 +45,7 @@ async function proxy(req: NextRequest, ctx: Ctx): Promise<Response> {
     const value = req.headers.get(name);
     if (value) headers.set(name, value);
   }
+  if (PROXY_SECRET) headers.set(PROXY_HEADER, PROXY_SECRET);
 
   const hasBody = req.method !== 'GET' && req.method !== 'HEAD';
   const init: RequestInit & { duplex?: 'half' } = {

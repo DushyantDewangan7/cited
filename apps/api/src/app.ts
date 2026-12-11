@@ -13,6 +13,7 @@ import type { UploadStaging } from './files/s3';
 import type { FileStore } from './files/store';
 import { errorHandler, notFound } from './http/errors';
 import { originCheck } from './http/origin';
+import { proxyOnly } from './http/proxy';
 import { drainQueue } from './ingest/drain';
 import type { WorkerKick } from './ingest/kick';
 import type { PageTranscriber } from './ingest/transcribe';
@@ -46,6 +47,10 @@ export function createApp(deps: AppDeps): Express {
   const app = express();
   app.disable('x-powered-by');
   app.set('trust proxy', trustProxy(deps.config.TRUST_PROXY));
+  if (deps.config.PROXY_SECRET) {
+    // The worker's route needs no secret: the worker function has no public address.
+    app.use(proxyOnly(deps.config.PROXY_SECRET, ['/health', '/internal/events']));
+  }
   app.use(originCheck(deps.config.APP_ORIGIN));
   app.use(express.json({ limit: '100kb' }));
 

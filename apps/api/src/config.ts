@@ -21,6 +21,8 @@ const schema = z.object({
   WORKER_MODE: z.stringbool().default(false),
   COOKIE_SECURE: z.stringbool().default(false),
   TRUST_PROXY: z.string().default('loopback'),
+  // Deployed behind the web app's proxy: only requests carrying this secret are answered.
+  PROXY_SECRET: optional.pipe(z.string().min(32).optional()),
 
   // Gemini: embeddings, and the first models in the answer chain.
   GEMINI_API_KEY: optional,
