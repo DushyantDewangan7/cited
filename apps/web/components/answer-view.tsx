@@ -1,7 +1,16 @@
 'use client';
 
-import type { CitationDto, MessageDto, PassageDto } from '@cited/shared';
-import { Fragment } from 'react';
+import {
+  type AnswerLayout,
+  type AnswerLine,
+  type CitationDto,
+  inlinesFromBlocks,
+  inlinesFromText,
+  layoutAnswer,
+  type MessageDto,
+  type PassageDto,
+} from '@cited/shared';
+import { Fragment, type ReactNode } from 'react';
 import { CitationChip } from '@/components/citation-chip';
 import type { Selected } from '@/lib/chat';
 import { cn } from '@/lib/utils';
@@ -23,6 +32,80 @@ function where(p: {
       ? `, version ${p.versionNo}`
       : '';
   return `${p.title}${p.pageStart ? `, page ${p.pageStart}` : ''}${version}`;
+}
+
+type ChipFor = (n: number, key: number) => ReactNode;
+
+/** One line of an answer: its text, doubtful parts underlined, and its citation chips. */
+function LineView({ line, chip }: { line: AnswerLine<number>; chip: ChipFor }) {
+  return line.map((piece, i) =>
+    'chip' in piece ? (
+      chip(piece.chip, i)
+    ) : (
+      <span
+        // biome-ignore lint/suspicious/noArrayIndexKey: a line's pieces are a fixed, ordered list
+        key={i}
+        className={cn(
+          piece.flag && 'underline decoration-destructive/60 decoration-dotted underline-offset-4',
+        )}
+        title={piece.flag ? FLAG_TEXT[piece.flag] : undefined}
+      >
+        {piece.text}
+      </span>
+    ),
+  );
+}
+
+/** An answer's paragraphs and lists, as the model wrote them, without the raw "-" markers. */
+function AnswerText({
+  layout,
+  chip,
+  live = false,
+}: {
+  layout: AnswerLayout<number>[];
+  chip: ChipFor;
+  live?: boolean;
+}) {
+  return (
+    <div
+      className="flex flex-col gap-2 text-[0.97rem] leading-7"
+      aria-live={live ? 'polite' : undefined}
+    >
+      {layout.map((block, i) => {
+        if (block.kind === 'paragraph') {
+          return (
+            // biome-ignore lint/suspicious/noArrayIndexKey: the layout is a fixed, ordered list
+            <p key={i}>
+              {block.lines.map((line, j) => (
+                // biome-ignore lint/suspicious/noArrayIndexKey: lines are a fixed, ordered list
+                <Fragment key={j}>
+                  {j > 0 && <br />}
+                  <LineView line={line} chip={chip} />
+                </Fragment>
+              ))}
+            </p>
+          );
+        }
+        const items = block.items.map((item, j) => (
+          // biome-ignore lint/suspicious/noArrayIndexKey: items are a fixed, ordered list
+          <li key={j}>
+            <LineView line={item} chip={chip} />
+          </li>
+        ));
+        return block.kind === 'bullets' ? (
+          // biome-ignore lint/suspicious/noArrayIndexKey: the layout is a fixed, ordered list
+          <ul key={i} className="flex list-disc flex-col gap-1 pl-5">
+            {items}
+          </ul>
+        ) : (
+          // biome-ignore lint/suspicious/noArrayIndexKey: the layout is a fixed, ordered list
+          <ol key={i} start={block.start} className="flex list-decimal flex-col gap-1 pl-5">
+            {items}
+          </ol>
+        );
+      })}
+    </div>
+  );
 }
 
 /** A finished answer: verified citations as chips, doubtful sentences underlined, refusals explained. */
@@ -47,45 +130,36 @@ export function AnswerView({
     );
   }
   const byNumber = new Map<number, CitationDto>(message.citations.map((c) => [c.n, c]));
-  const flagged = message.blocks?.some((b) => b.flag) ?? false;
   const activeChunk = selected?.kind === 'citation' ? selected.citation : null;
+
+  const layout = layoutAnswer(
+    inlinesFromBlocks(message.blocks ?? [{ text: message.content, citations: [], flag: null }]),
+  );
+  // From what is shown: a list marker the checker flagged on its own is no longer on screen.
+  const flagged = layout.some((block) =>
+    (block.kind === 'paragraph' ? block.lines : block.items).some((line) =>
+      line.some((piece) => 'text' in piece && piece.flag),
+    ),
+  );
 
   return (
     <div className="flex flex-col gap-3">
-      <p className="whitespace-pre-wrap text-[0.97rem] leading-7">
-        {(message.blocks ?? [{ text: message.content, citations: [], flag: null }]).map((b, i) => {
-          const body = b.text.replace(/\s+$/, '');
-          const tail = b.text.slice(body.length);
+      <AnswerText
+        layout={layout}
+        chip={(n, key) => {
+          const c = byNumber.get(n);
+          if (!c) return null;
           return (
-            // biome-ignore lint/suspicious/noArrayIndexKey: blocks are a fixed, ordered list
-            <Fragment key={i}>
-              <span
-                className={cn(
-                  b.flag &&
-                    'underline decoration-destructive/60 decoration-dotted underline-offset-4',
-                )}
-                title={b.flag ? FLAG_TEXT[b.flag] : undefined}
-              >
-                {body}
-              </span>
-              {b.citations.map((n) => {
-                const c = byNumber.get(n);
-                if (!c) return null;
-                return (
-                  <CitationChip
-                    key={n}
-                    n={n}
-                    label={`Source ${n}: ${where(c)}`}
-                    active={activeChunk?.n === n && activeChunk.chunkId === c.chunkId}
-                    onClick={() => onSelect({ kind: 'citation', citation: c })}
-                  />
-                );
-              })}
-              {tail}
-            </Fragment>
+            <CitationChip
+              key={key}
+              n={n}
+              label={`Source ${n}: ${where(c)}`}
+              active={activeChunk?.n === n && activeChunk.chunkId === c.chunkId}
+              onClick={() => onSelect({ kind: 'citation', citation: c })}
+            />
           );
-        })}
-      </p>
+        }}
+      />
 
       {message.status === 'refused' && message.passages && message.passages.length > 0 && (
         <ClosestPassages passages={message.passages} onSelect={onSelect} />
@@ -161,31 +235,26 @@ export function StreamingAnswer({
       </p>
     );
   }
-  const parts = text.split(/(\s*\[\d+(?:\s*[,;]\s*\d+)*\])/g);
   return (
-    <p className="whitespace-pre-wrap text-[0.97rem] leading-7" aria-live="polite">
-      {parts.map((part, i) => {
-        const marker = /\[(\d+(?:\s*[,;]\s*\d+)*)\]/.exec(part);
-        if (!marker) return part;
-        return (marker[1] ?? '').split(/[,;]/).map((s) => {
-          const n = Number(s.trim());
-          const p = sources[n - 1];
-          return (
-            <CitationChip
-              // biome-ignore lint/suspicious/noArrayIndexKey: markers repeat; position is the identity
-              key={`${i}-${n}`}
-              n={n}
-              pending
-              label={p ? `Passage ${n}: ${where(p)} (being checked)` : `Passage ${n}`}
-              onClick={
-                p
-                  ? () => onSelect({ kind: 'passage', passage: p, label: 'Being checked' })
-                  : undefined
-              }
-            />
-          );
-        });
-      })}
-    </p>
+    <AnswerText
+      live
+      layout={layoutAnswer(inlinesFromText(text))}
+      chip={(n, key) => {
+        const p = sources[n - 1];
+        return (
+          <CitationChip
+            key={key}
+            n={n}
+            pending
+            label={p ? `Passage ${n}: ${where(p)} (being checked)` : `Passage ${n}`}
+            onClick={
+              p
+                ? () => onSelect({ kind: 'passage', passage: p, label: 'Being checked' })
+                : undefined
+            }
+          />
+        );
+      }}
+    />
   );
 }
