@@ -324,10 +324,45 @@ policy in two versions, deleted afterwards) showed three things no test had:
   report's page images, Flash-Lite and GLM each passed 15 seconds, so the overview was skipped.
   On an idle machine the same prompt starts in 2.6 s on Flash-Lite and 4.5 s on GLM, and the
   one-page policy uploaded next got its overview at once. Caught by the missing overview, the
-  API's `overview_skipped` log events, and a timing probe. Not fixed yet: an overview is
-  background work and should get a longer limit, and a skipped one should be tried again.
+  API's `overview_skipped` log events, and a timing probe. Fixed the next day; see below.
 - **List answers show their dashes.** When the model answers in list form, the chat shows the raw
   "- " at the start of each line ("- Safeco may cancel ..."). The checker reads list lines; the
-  answer view doesn't draw them as a list. Not fixed yet.
+  answer view doesn't draw them as a list. Fixed the next day.
 - **The new-version prompt reads oddly when the names match:** "Brightwater leave policy.md has a
-  name like Brightwater leave policy.md". Not fixed yet.
+  name like Brightwater leave policy.md". Fixed the next day.
+
+## 2026-12-12: fixing what the demo showed, and what review found in the fix
+
+The fixes: an overview now has its own model chain with 45 seconds to start, a second try after
+a 20-second pause, and the document list says when one is still coming (`overviewPending`), so
+the page keeps checking for it. Answers are laid out as paragraphs and real lists. The version
+prompt says "You already have a document named ..." when the names match.
+
+Two things were caught before review:
+
+- **The pending check compared the wrong columns.** Drizzle leaves columns bare in a select
+  list, so `exists (select 1 from jobs where version_id = id)` compared a job's version with the
+  job's own id and was always false. The test that holds an overview open while the page asks
+  about it failed; the columns are now written out with their tables.
+- **Python wrote Windows line endings** into every file it edited. Git's warning caught it
+  before the first commit.
+
+A review from five angles (65 agents, each finding checked by three skeptics) confirmed 18
+findings in the first version of the fix. The ones that mattered:
+
+- **The second try could send a deleted document to the models.** The pipeline checked that the
+  document still existed once, before the first try. A document deleted during the first try's
+  wait went to Gemini again on the second. The describer now asks before every try, and a test
+  deletes a document between the two tries and expects no second request.
+- **The second try could never reach a rate-limited model.** The pause was 15 seconds and the
+  chain benches a model that answered 429 for 60, so a Gemini-only setup failed exactly as before.
+  The overview chain now benches a model only until the second try.
+- **A Lambda run could be killed mid-overview,** leaving its job "running" and the page asking
+  every two seconds without end. A run's overview now stops by minute 14 of Lambda's 15, and the
+  page stops waiting five minutes after a version is ready, whatever the API says.
+- **Numbered answers collapsed when they finished streaming.** The sentence splitter cut "1." off
+  as a sentence of its own, so the finished answer showed raw numbers, flagged as unverified,
+  where the streaming one had shown a list. The splitter keeps a list line's "1." with it now.
+- **The prompt's wording was wrong in three ways:** it flashed "undefined has a name like
+  undefined" while closing, named the title when the match was a newer version's file name, and
+  its "it" pointed at the old document.
