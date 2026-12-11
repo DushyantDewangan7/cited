@@ -53,10 +53,20 @@ class Session {
   ) {}
 
   async call(path: string, init: RequestInit = {}): Promise<Response> {
-    const res = await fetch(`${base}${path}`, {
-      ...init,
-      headers: { ...(this.cookie ? { cookie: this.cookie } : {}), ...init.headers },
-    });
+    const send = () =>
+      fetch(`${base}${path}`, {
+        ...init,
+        headers: { ...(this.cookie ? { cookie: this.cookie } : {}), ...init.headers },
+      });
+    let res: Response;
+    try {
+      res = await send();
+    } catch (err) {
+      // A dropped connection while polling (a server restart): try once more, reads only.
+      if ((init.method ?? 'GET') !== 'GET') throw err;
+      await new Promise((r) => setTimeout(r, 3000));
+      res = await send();
+    }
     const set = res.headers.get('set-cookie');
     if (set) this.cookie = set.split(';')[0] ?? '';
     return res;
