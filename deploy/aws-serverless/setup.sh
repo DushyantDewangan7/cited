@@ -10,8 +10,8 @@
 #                                        # from a .env file, asking only for what it lacks
 #   bash setup.sh --reset              # replace stored keys
 #
-# Region: Sydney (ap-southeast-2) by default, beside the web app on Amplify and the Neon database.
-# Set REGION=... to use another.
+# Region: Singapore (ap-southeast-1) by default, beside the Neon database. Set REGION=... to use
+# another.
 #
 # What it creates, all named "cited" (nothing runs, and almost nothing is billed, while idle):
 #   - settings and keys, encrypted in SSM Parameter Store under /cited-sls/

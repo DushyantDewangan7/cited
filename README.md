@@ -3,7 +3,7 @@
 Upload your documents and ask questions in plain language. Every answer quotes the exact passage
 it came from, and when your documents don't contain the answer, Cited says so instead of guessing.
 
-- **Live:** _added once the AWS deploy is up_
+- **Live:** https://cited.amplify.app
 - **Demo video:** _added at the end_
 - **Design, as approved before any code:** [`docs/plan/index.html`](docs/plan/index.html)
 - **Every place the AI was wrong, and what caught it:** [`AI-NOTES.md`](AI-NOTES.md)
@@ -37,7 +37,8 @@ tests run against a real Postgres.
 
 **Deploy:** serverless, so nothing runs or bills while nobody uses it. The web app is on AWS
 Amplify, the API and the indexing worker are AWS Lambda functions, files are in a private S3
-bucket, and Postgres is a Neon free-plan project that sleeps when idle, all in Sydney.
+bucket, and Postgres is a Neon free-plan project that sleeps when idle; the API, files and
+database are in Singapore, the web app in Sydney.
 [`deploy/aws-serverless/setup.sh`](deploy/aws-serverless/setup.sh) creates the AWS side from
 CloudShell or your own machine, keeps the keys in SSM Parameter Store, and sets a $5 budget
 alert; [`README`](deploy/aws-serverless/README.md) has the steps. Idle, it costs a few cents a

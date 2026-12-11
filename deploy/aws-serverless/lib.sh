@@ -3,9 +3,8 @@
 # AWS CLI v2 signed in (`aws login`), Docker and Python 3.
 # shellcheck shell=bash
 
-# Sydney, next to the web app on Amplify and the Neon database: every query the API makes stays
-# in one region.
-REGION="${REGION:-ap-southeast-2}"
+# Singapore, next to the Neon database: every query the API makes stays in one region.
+REGION="${REGION:-ap-southeast-1}"
 REPO_URL="${REPO_URL:-https://github.com/DushyantDewangan7/cited.git}"
 REF="${REF:-main}"
 export AWS_DEFAULT_REGION="$REGION" AWS_REGION="$REGION" AWS_PAGER=""
