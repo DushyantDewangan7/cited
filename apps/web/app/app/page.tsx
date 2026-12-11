@@ -3,12 +3,16 @@
 import type { UserDto } from '@cited/shared';
 import { useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
+import { DocumentsPanel } from '@/components/documents-panel';
 import { Button } from '@/components/ui/button';
 import { ApiError, api } from '@/lib/api';
+import { useDocuments } from '@/lib/documents';
 
 export default function Workspace() {
   const router = useRouter();
   const [user, setUser] = useState<UserDto | null>(null);
+  const { docs, loadError, refresh } = useDocuments();
+  const [selectedDocId, setSelectedDocId] = useState<string | null>(null);
 
   useEffect(() => {
     api<UserDto>('/auth/me')
@@ -42,8 +46,14 @@ export default function Workspace() {
           </Button>
         </div>
       </header>
-      <main className="grid min-h-0 flex-1 gap-3 px-3 pb-3 lg:grid-cols-[18rem_minmax(0,1fr)_24rem]">
-        <section className="rounded-xl bg-card p-4">Documents</section>
+      <main className="grid min-h-0 flex-1 gap-3 px-3 pb-3 lg:grid-cols-[19rem_minmax(0,1fr)_24rem]">
+        <DocumentsPanel
+          docs={docs}
+          loadError={loadError}
+          refresh={refresh}
+          selectedId={selectedDocId}
+          onSelect={setSelectedDocId}
+        />
         <section className="rounded-xl bg-card p-4">Ask</section>
         <section className="hidden rounded-xl bg-card p-4 lg:block">Source</section>
       </main>

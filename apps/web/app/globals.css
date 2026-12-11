@@ -103,11 +103,14 @@
   border-radius: 0.2em;
 }
 
+/* Reduced motion must win over every component transition, hence !important. */
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
   *::after {
+    /* biome-ignore lint/complexity/noImportantStyles: reduced motion must override everything */
     animation-duration: 0.01ms !important;
+    /* biome-ignore lint/complexity/noImportantStyles: reduced motion must override everything */
     transition-duration: 0.01ms !important;
   }
 }

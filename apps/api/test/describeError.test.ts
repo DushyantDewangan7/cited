@@ -7,7 +7,9 @@ describe('describeError', () => {
       code: '42703',
     });
     const wrapped = Object.assign(
-      new Error('Failed query: insert into "chunks" ("content") values ($1)\nparams: CONFIDENTIAL clause 7.2'),
+      new Error(
+        'Failed query: insert into "chunks" ("content") values ($1)\nparams: CONFIDENTIAL clause 7.2',
+      ),
       { name: 'DrizzleQueryError', cause: pgError },
     );
     const described = describeError(wrapped);
@@ -31,6 +33,10 @@ describe('describeError', () => {
     const wrapped = Object.assign(new Error('Failed query: select $1\nparams: secret'), {
       name: 'DrizzleQueryError',
     });
-    expect(describeError(wrapped)).toEqual({ error: 'DrizzleQueryError', code: null, message: null });
+    expect(describeError(wrapped)).toEqual({
+      error: 'DrizzleQueryError',
+      code: null,
+      message: null,
+    });
   });
 });
