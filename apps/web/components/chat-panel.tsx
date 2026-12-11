@@ -84,7 +84,7 @@ export function ChatPanel({
   }, [messages, pending]);
 
   /** An answer cut short on this screen, shown until the server's saved copy replaces it. */
-  function keepPartial(chat: string, text: string) {
+  function keepPartial(chat: string | null, text: string) {
     const partial: MessageDto = {
       id: `local-partial-${Date.now()}`,
       role: 'assistant',
@@ -97,6 +97,8 @@ export function ChatPanel({
       createdAt: new Date().toISOString(),
     };
     setMessages((m) => [...m, partial]);
+    // Nothing was shown, so nothing was saved: the note on screen is all there is.
+    if (!chat || !partial.content) return;
     // The server keeps what was shown, verified; fetch that copy once it's saved.
     setTimeout(() => {
       api<MessageDto[]>(`/chats/${chat}/messages`)
@@ -170,7 +172,10 @@ export function ChatPanel({
         }
         return;
       }
-      if (controller.signal.aborted) return;
+      if (controller.signal.aborted) {
+        keepPartial(null, ''); // stopped before any text: say so under the question
+        return;
+      }
       if (err instanceof ApiError && err.body.fields) {
         setProblem(
           Object.values(err.body.fields as Record<string, string>)[0] ?? 'Check your question.',
