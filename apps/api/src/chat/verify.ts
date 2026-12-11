@@ -807,8 +807,14 @@ function quoteFor(
   const total = claimWords.size + claimFigures.length;
   if (total === 0 || (have + claimFigures.length) / total < MAJORITY) return null;
   if (have < claimWords.size / 2) return null;
-  // Every line item the claim names, the quote names too.
-  if ([...claimWords].some((w) => LINE_ITEMS.has(w) && !quote.words.has(w))) return null;
+  // Every line item the claim names, the quote names too. A table that names none ("Segment
+  // results", rows by channel) takes its subject from the passage around it.
+  const items = [...claimWords].filter((w) => LINE_ITEMS.has(w));
+  if (items.length > 0) {
+    const named = [...quote.words].some((w) => LINE_ITEMS.has(w));
+    const pool = named ? quote.words : words(passage);
+    if (items.some((w) => !pool.has(w))) return null;
+  }
   // What the quote sets apart ("other than fences") isn't what it says.
   if (!NEGATION.test(fact)) {
     const excepted = exceptedWords(quote.body);

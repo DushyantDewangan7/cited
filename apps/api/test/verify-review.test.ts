@@ -221,6 +221,27 @@ describe('verifyAnswer: what a row is about', () => {
   });
 });
 
+describe('verifyAnswer: a table that names no line item', () => {
+  it('takes the line item from the passage around it', () => {
+    const report = passage(
+      [
+        'Northwind Traders annual report 2025',
+        '',
+        'Revenue grew in every channel except retail. Online sales drove most of the growth.',
+        '',
+        'Segment results (in thousands)',
+        '',
+        '| Channel | 2025 | 2024 | Change |',
+        '| --- | --- | --- | --- |',
+        '| Online | 4,320 | 2,960 | 46% |',
+        '| Retail | 1,210 | 1,380 | -12% |',
+      ].join('\n'),
+    );
+    backed('Online revenue in 2025 was 4,320 [1].', [report]);
+    flagged('Online profit in 2025 was 4,320 [1].', [report]);
+  });
+});
+
 describe('verifyAnswer: what a policy allows', () => {
   const CANCEL = passage(
     'Cancellation. We may cancel this policy only for the reasons stated below by notifying you in writing of the date cancellation takes effect. (1) When you have not paid the premium we may cancel at any time by notifying you at least 10 days before the date cancellation takes effect.',
