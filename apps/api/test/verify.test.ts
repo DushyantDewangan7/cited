@@ -27,24 +27,23 @@ const POLICY = passage(
   'Section 4. Flood cover applies to the main building. The flood deductible is 2,500 per claim.',
 );
 
+/** Two versions of one policy: the second upload doubled the flood deductible. */
+const OLDER = passage('Section 4 Flood. The flood deductible is 2,500 per claim.', {
+  versionNo: 1,
+  superseded: true,
+});
+const CURRENT = passage('Section 4 Flood. The flood deductible is 5,000 per claim.', {
+  versionNo: 2,
+});
+
 describe('verifyAnswer', () => {
-  it('backs a comparison with the passages it cites together, quoting each one', () => {
-    const older = passage('Section 4 Flood. The flood deductible is 2,500 per claim.', {
-      versionNo: 1,
-      superseded: true,
-    });
-    const newer = passage('Section 4 Flood. The flood deductible is 5,000 per claim.', {
-      versionNo: 2,
-    });
+  it('flags a one-sentence comparison of two versions: neither passage backs it alone', () => {
     const result = verifyAnswer(
       'According to the older version of the document, the flood deductible was 2,500 per claim, whereas the newer version states it is 5,000 per claim [1][2].',
-      [older, newer],
+      [OLDER, CURRENT],
     );
-    expect(result.blocks[0]).toMatchObject({ citations: [1, 2], flag: null });
-    expect(result.citations).toEqual([
-      { n: 1, passageIndex: 0, citedText: 'The flood deductible is 2,500 per claim.' },
-      { n: 2, passageIndex: 1, citedText: 'The flood deductible is 5,000 per claim.' },
-    ]);
+    expect(result.blocks[0]).toMatchObject({ citations: [], flag: 'unsupported' });
+    expect(result.citations).toEqual([]);
   });
 
   it('still flags a comparison with a figure none of its passages contain', () => {
@@ -55,6 +54,118 @@ describe('verifyAnswer', () => {
       newer,
     ]);
     expect(result.blocks[0]).toMatchObject({ citations: [], flag: 'unsupported' });
+  });
+
+  it("flags a comparison that swaps the two versions' figures", () => {
+    const result = verifyAnswer(
+      'In the older version the flood deductible was 5,000 per claim, whereas the newer version sets it at 2,500 [1][2].',
+      [OLDER, CURRENT],
+    );
+    expect(result.blocks[0]).toMatchObject({ citations: [], flag: 'unsupported' });
+    expect(result.citations).toEqual([]);
+  });
+
+  it('flags a sentence that joins figures from two different documents', () => {
+    const lease = passage('The lease was signed in 2019 by both parties.', {
+      documentId: 'lease',
+      title: 'Lease.pdf',
+    });
+    const result = verifyAnswer('In 2019 the flood deductible was 2,500 per claim [1][2].', [
+      lease,
+      POLICY,
+    ]);
+    expect(result.blocks[0]).toMatchObject({ citations: [], flag: 'unsupported' });
+    expect(result.citations).toEqual([]);
+  });
+
+  it('verifies one sentence per version, each citing its own passage', () => {
+    const result = verifyAnswer(
+      'In the older version, the flood deductible was 2,500 per claim [1]. In the current version, it is 5,000 per claim [2].',
+      [OLDER, CURRENT],
+    );
+    expect(result.blocks.map((b) => [b.citations, b.flag])).toEqual([
+      [[1], null],
+      [[2], null],
+    ]);
+    expect(result.citations).toEqual([
+      { n: 1, passageIndex: 0, citedText: 'The flood deductible is 2,500 per claim.' },
+      { n: 2, passageIndex: 1, citedText: 'The flood deductible is 5,000 per claim.' },
+    ]);
+  });
+
+  it('flags a fact credited to the older version that the current version holds', () => {
+    const result = verifyAnswer(
+      'In the older version, the flood deductible was 5,000 per claim [2].',
+      [OLDER, CURRENT],
+    );
+    expect(result.blocks[0]).toMatchObject({ citations: [], flag: 'unsupported' });
+    expect(result.citations).toEqual([]);
+  });
+
+  it('flags a fact credited to the current version that only a superseded one holds', () => {
+    const result = verifyAnswer(
+      'The current version sets the flood deductible at 2,500 per claim [1].',
+      [OLDER, CURRENT],
+    );
+    expect(result.blocks[0]).toMatchObject({ citations: [], flag: 'unsupported' });
+  });
+
+  it('flags a sentence that names both versions: one passage cannot back both', () => {
+    const result = verifyAnswer(
+      'Unlike the current version, the older version sets the flood deductible at 2,500 per claim [1].',
+      [OLDER, CURRENT],
+    );
+    expect(result.blocks[0]).toMatchObject({ citations: [], flag: 'unsupported' });
+  });
+
+  it('checks "version 2" against the version the cited passage comes from', () => {
+    const result = verifyAnswer('In version 2 the flood deductible is 5,000 per claim [2].', [
+      OLDER,
+      CURRENT,
+    ]);
+    expect(result.blocks[0]).toMatchObject({ citations: [1], flag: null });
+    expect(result.citations).toEqual([
+      { n: 1, passageIndex: 1, citedText: 'The flood deductible is 5,000 per claim.' },
+    ]);
+  });
+
+  it('flags "version 2" citing a passage from version 1, even if its text has a 2', () => {
+    const firstVersion = passage('Section 2 Flood. The flood deductible is 5,000 per claim.', {
+      versionNo: 1,
+    });
+    const result = verifyAnswer('In version 2 the flood deductible is 5,000 per claim [2].', [
+      OLDER,
+      firstVersion,
+    ]);
+    expect(result.blocks[0]).toMatchObject({ citations: [], flag: 'unsupported' });
+  });
+
+  it('does not read "prior year" or "current year" as a version', () => {
+    const current = passage('Revenue in the prior year was 41,870 thousand.');
+    const superseded = passage('Revenue in the current year was 44,120 thousand.', {
+      superseded: true,
+    });
+    const result = verifyAnswer(
+      'Revenue in the prior year was 41,870 [1]. Revenue in the current year was 44,120 [2].',
+      [current, superseded],
+    );
+    expect(result.blocks.map((b) => b.flag)).toEqual([null, null]);
+    expect(result.citations.map((c) => c.passageIndex)).toEqual([0, 1]);
+  });
+
+  it('does not read a software version like "version 2.1" or "v2.0" as a document version', () => {
+    const manual = passage(
+      'The app requires version 2.1 of the driver. Install it with the v2.0 installer.',
+    );
+    const result = verifyAnswer(
+      'The app requires version 2.1 of the driver [1]. Install it with the v2.0 installer [1].',
+      [manual],
+    );
+    expect(result.blocks.map((b) => b.flag)).toEqual([null, null]);
+    expect(result.citations.map((c) => c.citedText)).toEqual([
+      'The app requires version 2.1 of the driver.',
+      'Install it with the v2.0 installer.',
+    ]);
   });
 
   it('keeps a citation the passage supports and quotes the supporting sentence verbatim', () => {

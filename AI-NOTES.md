@@ -108,6 +108,18 @@ Generated test report: a prose page and a segment-results table drawn as positio
   cited passages together, if each kept passage supplies a quoted sentence holding one of the
   figures and no figure is missing from all of them; attribution words no longer count. A test
   with a figure that no cited passage contains still flags the sentence.
+- **That fix verified wrong comparisons.** Pooling the cited passages checked that every figure
+  was in one of them, not that the figures belonged together. A review reproduced three wrong
+  sentences that passed: swapped figures ("in the older version ... 5,000 per claim, whereas the
+  newer version sets it at 2,500 [1][2]", when the older passage says 2,500); figures from
+  different documents ("In 2019 the flood deductible was 2,500 per claim [1][2]", the year from a
+  lease, the amount from the policy); and a current figure credited to the older version with a
+  single citation, since nothing compared the version a sentence names with the passage's, and
+  "older" and "version" no longer even counted against the overlap. It looked right because the
+  one test of a figure no passage holds still flagged. Now every citation must back its sentence
+  on its own; a sentence that names a version ("the older version", "version 2") is backed only
+  by a passage from that version; and the prompt asks for one sentence per version, each citing
+  its own passage.
 - **"Typecheck passes" was based on output that silent mode hid.** The AI ran
   `pnpm -s typecheck`, saw nothing, and reported the types clean. In pnpm, `-s` on a recursive
   script hides the child processes' output, so a failing `tsc` printed nothing at all. It was

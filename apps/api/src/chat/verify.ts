@@ -82,11 +82,6 @@ function numberWeight(n: string): number {
   return Number.isInteger(value) && value >= 1900 && value <= 2100 ? 1 : 3;
 }
 
-/**
- * Does the passage back the claim? Every number in the claim must appear in the passage (wrong
- * numbers are the dangerous failure), and the claim's content words must largely appear there.
- * The quote is the passage sentence sharing the most words with the claim, copied verbatim.
- */
 /** Negation and exclusion: a claim and its source must agree on these, like they must on numbers. */
 const NEGATION =
   /\b(?:not|no|never|none|nor|neither|without|except|unless|cannot)\b|n't\b|\bexclu/i;
@@ -129,29 +124,59 @@ function bestQuote(claim: string, passage: string): string {
   return best;
 }
 
+/**
+ * Does the passage back the claim? Every number in the claim must appear in the passage (wrong
+ * numbers are the dangerous failure), and the claim's content words must largely appear there.
+ * The quote is the passage sentence sharing the most words with the claim, copied verbatim.
+ */
 function support(claim: string, passage: string): { ok: boolean; quote: string } {
   if (!covers(claim, passage)) return { ok: false, quote: '' };
   const quote = bestQuote(claim, passage);
   return { ok: quote !== '', quote };
 }
 
+const OLDER = 'older|earlier|previous|prior|former|superseded|original';
+const NEWER = 'newer|newest|current|latest|updated|new|revised';
+
 /**
- * A claim that compares figures from several passages ("2,500 in the old version, 5,000 in the
- * new one [1][2]") is backed by them together: the passages jointly cover it, and each passage
- * kept supplies a quoted sentence holding at least one of the claim's figures. Every figure
- * must sit in some quote. Returns the quote per passage ('' for a passage that adds nothing),
- * or null when the passages don't back the claim even together.
+ * "The older version", "the current version": the adjective names the version a fact is from.
+ * Only the word "version" makes a reference: "prior year" or "the new roof" names no version.
+ * Group 1 is an older version, group 2 a newer one. Only the adjective is matched, so the
+ * "version 2" in "the current version 2" still reads as a number.
  */
-function supportTogether(claim: string, passages: string[]): string[] | null {
-  const claimNumbers = numbers(claim);
-  if (claimNumbers.length < 2 || !covers(claim, passages.join('\n'))) return null;
-  const quotes = passages.map((p) => {
-    const quote = bestQuote(claim, p);
-    const held = numbers(quote);
-    return claimNumbers.some((n) => held.includes(n)) ? quote : '';
-  });
-  const quoted = new Set(quotes.flatMap((q) => numbers(q)));
-  return claimNumbers.every((n) => quoted.has(n)) ? quotes : null;
+const NAMED_VERSION = new RegExp(String.raw`\b(?:(${OLDER})|(${NEWER}))(?=\s+versions?\b)`, 'gi');
+
+/** "Version 2" or "v2", but not a software version such as "version 2.1" or "v2.0". */
+const NUMBERED_VERSION = /\b(?:version\s+|v)(\d+)\b(?![.,]\d)/gi;
+
+type VersionRef = { older: boolean; newer: boolean; numbers: number[] };
+
+/** The version a sentence says its fact comes from, if it names one: older, newer or numbered. */
+function versionRef(sentence: string): VersionRef {
+  const named = [...sentence.matchAll(NAMED_VERSION)];
+  return {
+    older: named.some((m) => m[1] !== undefined),
+    newer: named.some((m) => m[2] !== undefined),
+    numbers: [...sentence.matchAll(NUMBERED_VERSION)].map((m) => Number(m[1])),
+  };
+}
+
+/**
+ * Whether the passage comes from the version the sentence names. A sentence naming both an older
+ * and a newer version fails for every passage: no one passage can back both halves.
+ */
+function fromVersion(passage: Passage, ref: VersionRef): boolean {
+  if (ref.older && !passage.superseded) return false;
+  if (ref.newer && passage.superseded) return false;
+  return ref.numbers.length === 0 || ref.numbers.includes(passage.versionNo);
+}
+
+/**
+ * The sentence without its version references, for checking against the passage text: the
+ * "2" of "version 2" is checked against the passage's version, not looked for among its figures.
+ */
+function withoutVersionRefs(sentence: string): string {
+  return sentence.replace(NAMED_VERSION, ' ').replace(NUMBERED_VERSION, ' ');
 }
 
 /** A sentence that asserts something: four or more words and not a lead-in ending in a colon. */
@@ -164,7 +189,9 @@ function isClaim(text: string): boolean {
 /**
  * Turns model output with [n] markers into what the reader sees: sentences, citations that
  * survived verification (numbered in order of first use), and a flag on every claim that is
- * uncited or whose citations didn't hold up.
+ * uncited or whose citations didn't hold up. A citation must back its sentence on its own:
+ * passages that each hold part of a sentence don't show the parts belong together, so pooling
+ * them would pass swapped figures or a year from one document beside an amount from another.
  */
 export function verifyAnswer(text: string, passages: Passage[]): VerifiedAnswer {
   const citations: CitationDraft[] = [];
@@ -180,25 +207,16 @@ export function verifyAnswer(text: string, passages: Passage[]): VerifiedAnswer 
     return n;
   };
   const blocks: AnswerBlock[] = splitAnswer(text).map((segment) => {
+    const ref = versionRef(segment.text);
+    const fact = withoutVersionRefs(segment.text);
     const kept: number[] = [];
-    const cited = segment.markers.filter((m) => passages[m - 1] !== undefined);
-    for (const marker of cited) {
-      const { ok, quote } = support(segment.text, passages[marker - 1]?.content ?? '');
+    for (const marker of segment.markers) {
+      const passage = passages[marker - 1];
+      if (!passage || !fromVersion(passage, ref)) continue;
+      const { ok, quote } = support(fact, passage.content);
       if (!ok) continue;
       const n = cite(marker - 1, quote);
       if (!kept.includes(n)) kept.push(n);
-    }
-    if (kept.length === 0 && cited.length > 1) {
-      const quotes = supportTogether(
-        segment.text,
-        cited.map((m) => passages[m - 1]?.content ?? ''),
-      );
-      quotes?.forEach((quote, i) => {
-        const marker = cited[i];
-        if (!quote || marker === undefined) return;
-        const n = cite(marker - 1, quote);
-        if (!kept.includes(n)) kept.push(n);
-      });
     }
     const claim = isClaim(segment.text) && !isRefusal(segment.text);
     const flag: AnswerBlock['flag'] = !claim
