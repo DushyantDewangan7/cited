@@ -79,4 +79,10 @@ describe('isRefusal', () => {
     expect(isRefusal('I couldn’t find this in your documents')).toBe(true);
     expect(isRefusal('The deductible is 2,500 [1].')).toBe(false);
   });
+
+  it('recognises a refusal wrapped in quotes or bold, as models often write it', () => {
+    expect(isRefusal(`"${REFUSAL_SENTENCE}" The passages cover flood claims [1].`)).toBe(true);
+    expect(isRefusal(`**${REFUSAL_SENTENCE}**`)).toBe(true);
+    expect(isRefusal(`“${REFUSAL_SENTENCE}”`)).toBe(true);
+  });
 });

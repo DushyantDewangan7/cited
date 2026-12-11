@@ -11,7 +11,7 @@ trade-offs, what was left out, risks). The approved design is in `docs/plan/inde
 Requirements: Node 24, pnpm 10, Docker.
 
 ```bash
-cp .env.example .env    # add ANTHROPIC_API_KEY and OPENAI_API_KEY
+cp .env.example .env    # add GEMINI_API_KEY (optional: GLM_PROXY_URL and GLM_PROXY_KEY)
 pnpm install
 pnpm dev                # Postgres in Docker, API on :4000, web on :3000
 ```

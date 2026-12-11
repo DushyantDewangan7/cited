@@ -1,3 +1,5 @@
+import { createRequire } from 'node:module';
+import { dirname, join } from 'node:path';
 import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { IngestError, type ParsedDoc, type ParsedPage } from '../types';
 
@@ -67,9 +69,20 @@ export function pageMarkdown(items: Item[]): string {
   return out.join('\n');
 }
 
+// pdf.js needs its character maps (CJK and other non-Latin fonts) and standard font metrics
+// from disk when it runs in Node; without them such PDFs extract as garbage or nothing.
+const PDFJS_DIR = dirname(createRequire(import.meta.url).resolve('pdfjs-dist/package.json'));
+// pdf.js wants forward slashes and a trailing slash, on Windows too.
+const asDirUrl = (path: string) => `${path.split('\\').join('/')}/`;
+const CMAP_URL = asDirUrl(join(PDFJS_DIR, 'cmaps'));
+const STANDARD_FONTS_URL = asDirUrl(join(PDFJS_DIR, 'standard_fonts'));
+
 export async function parsePdf(buf: Buffer, opts: { maxPages: number }): Promise<ParsedDoc> {
   const task = getDocument({
     data: new Uint8Array(buf),
+    cMapUrl: CMAP_URL,
+    cMapPacked: true,
+    standardFontDataUrl: STANDARD_FONTS_URL,
     disableFontFace: true,
     useSystemFonts: false,
     verbosity: 0,
@@ -89,10 +102,16 @@ export async function parsePdf(buf: Buffer, opts: { maxPages: number }): Promise
     if (pdf.numPages > opts.maxPages) throw new IngestError('too_many_pages');
     const pages: ParsedPage[] = [];
     for (let n = 1; n <= pdf.numPages; n++) {
-      const page = await pdf.getPage(n);
-      const content = await page.getTextContent();
-      const markdown = pageMarkdown(toItems(content.items));
-      page.cleanup();
+      // One broken page is reported as unreadable; it doesn't sink the whole document.
+      let markdown = '';
+      try {
+        const page = await pdf.getPage(n);
+        const content = await page.getTextContent();
+        markdown = pageMarkdown(toItems(content.items));
+        page.cleanup();
+      } catch {
+        markdown = '';
+      }
       const chars = markdown.match(/[\p{L}\p{N}]/gu)?.length ?? 0;
       pages.push({ pageNo: n, markdown, method: chars < MIN_CHARS ? 'empty' : 'text' });
     }

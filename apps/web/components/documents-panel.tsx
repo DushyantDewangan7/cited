@@ -139,7 +139,8 @@ export function DocumentsPanel({
             <span className="text-sm font-medium">Add your first document</span>
             <span className="text-[0.8rem] text-muted-foreground">
               Drop a PDF, Word (.docx), text or Markdown file here, up to {MAX_UPLOAD_MB} MB. Only
-              you can see it.
+              your account can open it. To index it and answer questions, its text is sent to Google
+              Gemini and GLM.
             </span>
           </button>
         )}

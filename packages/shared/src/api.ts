@@ -90,9 +90,13 @@ function normalize(text: string): string {
   return text.replace(/[‘’]/g, "'").toLowerCase().replace(/\s+/g, ' ').trim();
 }
 
-/** True when an answer is a refusal, tolerating curly apostrophes and spacing. */
+/**
+ * True when an answer is a refusal, tolerating curly apostrophes, spacing, and the quotes or
+ * bold that models wrap around a sentence they were told to say exactly.
+ */
 export function isRefusal(text: string): boolean {
-  return normalize(text).startsWith(normalize(REFUSAL_SENTENCE).replace(/\.$/, ''));
+  const opening = normalize(text).replace(/^["'“”*_\s]+/, '');
+  return opening.startsWith(normalize(REFUSAL_SENTENCE).replace(/\.$/, ''));
 }
 
 export const AskBody = z.object({

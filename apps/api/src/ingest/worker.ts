@@ -1,11 +1,12 @@
 import { hostname } from 'node:os';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { eq, sql } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import type { Db } from '../db/client';
 import { documentVersions, jobs } from '../db/schema';
 import { withUser } from '../db/withUser';
 import { log } from '../lib/log';
-import { type IngestDeps, type IngestJob, runIngest } from './pipeline';
+import { type IngestDeps, type IngestJob, LostLockError, runIngest } from './pipeline';
+import { queueReindex } from './reindex';
 import { IngestError } from './types';
 
 const MAX_ATTEMPTS = 3;
@@ -34,7 +35,13 @@ export async function claimJob(db: Db, workerId: string): Promise<IngestJob | nu
     returning id, user_id, version_id, attempts`);
   const row = result.rows[0];
   return row
-    ? { id: row.id, userId: row.user_id, versionId: row.version_id, attempts: row.attempts }
+    ? {
+        id: row.id,
+        userId: row.user_id,
+        versionId: row.version_id,
+        attempts: row.attempts,
+        lockedBy: workerId,
+      }
     : null;
 }
 
@@ -43,14 +50,20 @@ export async function processNextJob(deps: IngestDeps, workerId: string): Promis
   const job = await claimJob(deps.db, workerId);
   if (!job) return false;
   const started = Date.now();
+  // Every job update below applies only while this worker still holds the job.
+  const mine = and(eq(jobs.id, job.id), eq(jobs.lockedBy, workerId));
   try {
     await runIngest(deps, job);
     await deps.db
       .update(jobs)
       .set({ status: 'done', lockedAt: null, lockedBy: null, lastError: null })
-      .where(eq(jobs.id, job.id));
+      .where(mine);
     log.info('ingest_done', { jobId: job.id, versionId: job.versionId, ms: Date.now() - started });
   } catch (err) {
+    if (err instanceof LostLockError) {
+      log.warn('ingest_lock_lost', { jobId: job.id, versionId: job.versionId });
+      return true;
+    }
     const failure = err instanceof IngestError ? err : new IngestError('internal', true, err);
     const retry = failure.retryable && job.attempts < MAX_ATTEMPTS;
     // Error names only: messages from parsers and providers can quote document content.
@@ -62,7 +75,7 @@ export async function processNextJob(deps: IngestDeps, workerId: string): Promis
       retry,
       cause: (failure.cause as Error | undefined)?.name ?? null,
     });
-    await deps.db
+    const updated = await deps.db
       .update(jobs)
       .set(
         retry
@@ -75,7 +88,9 @@ export async function processNextJob(deps: IngestDeps, workerId: string): Promis
             }
           : { status: 'failed', lockedAt: null, lockedBy: null, lastError: failure.code },
       )
-      .where(eq(jobs.id, job.id));
+      .where(mine)
+      .returning({ id: jobs.id });
+    if (updated.length === 0) return true;
     await withUser(deps.db, job.userId, (tx) =>
       tx
         .update(documentVersions)
@@ -90,8 +105,26 @@ export async function processNextJob(deps: IngestDeps, workerId: string): Promis
   return true;
 }
 
-/** Jobs left running by a crashed process go back on the queue after ten minutes. */
+/**
+ * Jobs whose worker went quiet for ten minutes (a crash; running jobs refresh their lock as they
+ * progress) go back on the queue, unless they have used every attempt: a file that keeps
+ * killing the process fails visibly instead of being retried forever.
+ */
 export async function requeueStale(db: Db): Promise<void> {
+  const dead = await db.execute<{ user_id: string; version_id: string }>(sql`
+    update jobs
+    set status = 'failed', locked_at = null, locked_by = null, last_error = 'interrupted'
+    where status = 'running' and locked_at < now() - interval '10 minutes'
+      and attempts >= ${MAX_ATTEMPTS}
+    returning user_id, version_id`);
+  for (const row of dead.rows) {
+    await withUser(db, row.user_id, (tx) =>
+      tx
+        .update(documentVersions)
+        .set({ status: 'failed', error: 'interrupted', progress: null })
+        .where(eq(documentVersions.id, row.version_id)),
+    );
+  }
   await db.execute(sql`
     update jobs set status = 'queued', locked_at = null, locked_by = null
     where status = 'running' and locked_at < now() - interval '10 minutes'`);
@@ -114,8 +147,11 @@ export function startWorker(
       if (!worked) await sleep(opts.pollMs ?? 1000);
     }
   };
-  const loops = Array.from({ length: opts.concurrency }, (_, i) => loop(i));
   void requeueStale(deps.db).catch(() => undefined);
+  void queueReindex(deps)
+    .then((n) => n > 0 && log.info('reindex_queued', { versions: n, model: deps.embedder.model }))
+    .catch((err) => log.error('reindex_failed', { error: (err as Error)?.name ?? 'Error' }));
+  const loops = Array.from({ length: opts.concurrency }, (_, i) => loop(i));
   const timer = setInterval(() => void requeueStale(deps.db).catch(() => undefined), 60_000);
   log.info('worker_started', { concurrency: opts.concurrency });
   return {

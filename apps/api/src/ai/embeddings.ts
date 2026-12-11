@@ -11,33 +11,93 @@ export interface Embedder {
 }
 
 const DIMS = 1536;
-const BATCH = 100;
+
+export type GeminiEmbedderOptions = {
+  dims?: number;
+  /** Per-request token budget. Free-tier limits are per minute, so smaller requests pace better. */
+  maxBatchTokens?: number;
+  maxBatchItems?: number;
+  maxAttempts?: number;
+  sleep?: (ms: number) => Promise<void>;
+};
+
+const estimateTokens = (text: string) => Math.ceil(text.length / 4);
+
+/** Groups texts into requests that stay under the token budget (a text over it goes alone). */
+function batchByTokens(texts: string[], maxTokens: number, maxItems: number): string[][] {
+  const batches: string[][] = [];
+  let current: string[] = [];
+  let tokens = 0;
+  for (const text of texts) {
+    const size = estimateTokens(text);
+    if (current.length > 0 && (tokens + size > maxTokens || current.length >= maxItems)) {
+      batches.push(current);
+      current = [];
+      tokens = 0;
+    }
+    current.push(text);
+    tokens += size;
+  }
+  if (current.length > 0) batches.push(current);
+  return batches;
+}
+
+/** How long to wait before retrying: the delay the API asked for, else exponential backoff. */
+function retryDelayMs(err: unknown, attempt: number): number {
+  const message = String((err as Error)?.message ?? '');
+  const asked = /retry in ([\d.]+)s/i.exec(message) ?? /"retryDelay":\s*"([\d.]+)s"/.exec(message);
+  if (asked?.[1]) return Math.ceil(Number(asked[1]) * 1000) + 500;
+  return Math.min(60_000, 2_000 * 2 ** (attempt - 1));
+}
 
 /**
  * Gemini embeddings at 1536 dimensions. Passages and questions are embedded as such
- * (RETRIEVAL_DOCUMENT / RETRIEVAL_QUERY), which Gemini tunes for search.
+ * (RETRIEVAL_DOCUMENT / RETRIEVAL_QUERY), which Gemini tunes for search. Rate limits and
+ * server errors are waited out per request, so a long document resumes where it stopped instead
+ * of starting over; a request the API rejects as invalid fails at once.
  */
-export function createGeminiEmbedder(ai: GoogleGenAI, model: string, dims = DIMS): Embedder {
+export function createGeminiEmbedder(
+  ai: GoogleGenAI,
+  model: string,
+  opts: GeminiEmbedderOptions = {},
+): Embedder {
+  const dims = opts.dims ?? DIMS;
+  const maxAttempts = opts.maxAttempts ?? 6;
+  const sleep = opts.sleep ?? ((ms: number) => new Promise((r) => setTimeout(r, ms)));
   return {
     model: `${model}@${dims}`,
     dims,
     async embed(texts, kind = 'document') {
       const out: number[][] = [];
-      for (let i = 0; i < texts.length; i += BATCH) {
-        const batch = texts.slice(i, i + BATCH).map((t) => t.trim() || '(empty)');
-        const res = await ai.models.embedContent({
-          model,
-          contents: batch,
-          config: {
-            outputDimensionality: dims,
-            taskType: kind === 'query' ? 'RETRIEVAL_QUERY' : 'RETRIEVAL_DOCUMENT',
-          },
-        });
-        const vectors = (res.embeddings ?? []).map((e) => e.values ?? []);
-        if (vectors.length !== batch.length || vectors.some((v) => v.length !== dims)) {
-          throw new Error(`${model} returned an unexpected embedding shape`);
+      const inputs = texts.map((t) => t.trim() || '(empty)');
+      for (const batch of batchByTokens(
+        inputs,
+        opts.maxBatchTokens ?? 20_000,
+        opts.maxBatchItems ?? 100,
+      )) {
+        for (let attempt = 1; ; attempt++) {
+          try {
+            const res = await ai.models.embedContent({
+              model,
+              contents: batch,
+              config: {
+                outputDimensionality: dims,
+                taskType: kind === 'query' ? 'RETRIEVAL_QUERY' : 'RETRIEVAL_DOCUMENT',
+              },
+            });
+            const vectors = (res.embeddings ?? []).map((e) => e.values ?? []);
+            if (vectors.length !== batch.length || vectors.some((v) => v.length !== dims)) {
+              throw new Error(`${model} returned an unexpected embedding shape`);
+            }
+            out.push(...vectors);
+            break;
+          } catch (err) {
+            const status = (err as { status?: number }).status ?? 0;
+            const transient = status === 429 || status >= 500;
+            if (!transient || attempt >= maxAttempts) throw err;
+            await sleep(retryDelayMs(err, attempt));
+          }
         }
-        out.push(...vectors);
       }
       return out;
     },

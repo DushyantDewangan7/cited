@@ -110,6 +110,41 @@ describe('verifyAnswer', () => {
     expect(result.citations[0]?.citedText).toBe('Online 4,320 2,960 46%');
   });
 
+  it('rejects a claim that negates what the passage says', () => {
+    const covered = passage('Flood damage to the basement is covered in full.');
+    const result = verifyAnswer('Flood damage to the basement is not covered [1].', [covered]);
+    expect(result.citations).toEqual([]);
+    expect(result.blocks[0]?.flag).toBe('unsupported');
+  });
+
+  it('rejects a claim the passage excludes', () => {
+    const exclusion = passage(
+      'Clause 7.2: asbestos removal is excluded from cover under the home policy.',
+    );
+    const result = verifyAnswer(
+      'Asbestos removal is fully covered by the home policy for all renovation works [1].',
+      [exclusion],
+    );
+    expect(result.citations).toEqual([]);
+    expect(result.blocks[0]?.flag).toBe('unsupported');
+  });
+
+  it('keeps a negative claim that matches a negative passage', () => {
+    const exclusion = passage('Clause 7.2: asbestos removal is excluded from cover.');
+    const result = verifyAnswer('The policy does not cover asbestos removal [1].', [exclusion]);
+    expect(result.citations).toHaveLength(1);
+    expect(result.blocks[0]?.flag).toBeNull();
+  });
+
+  it('needs most of the claim to be in the passage, not any three words', () => {
+    const p = passage('The flood deductible is 2,500 per claim for the main building.');
+    const result = verifyAnswer(
+      'Flood claims for the main building need photos, invoices and a signed affidavit within thirty days [1].',
+      [p],
+    );
+    expect(result.blocks[0]?.flag).toBe('unsupported');
+  });
+
   it('numbers citations in order of first use across passages', () => {
     const theft = passage('Theft of belongings is covered up to 10,000.');
     const result = verifyAnswer(

@@ -1,5 +1,8 @@
 name: cited
 
+# One command runs everything: `docker compose up --build`, then open http://localhost:3000.
+# Values come from .env (copy .env.example). `pnpm dev` starts only the db service.
+
 services:
   db:
     image: pgvector/pgvector:pg17
@@ -18,5 +21,48 @@ services:
       timeout: 3s
       retries: 30
 
+  api:
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgres://app_user:${APP_DB_PASSWORD:-app_user_dev_password}@db:5432/cited
+      MIGRATION_DATABASE_URL: postgres://postgres:${POSTGRES_PASSWORD:-postgres}@db:5432/cited
+      APP_ORIGIN: ${APP_ORIGIN:-http://localhost:3000}
+      COOKIE_SECURE: ${COOKIE_SECURE:-false}
+      # Requests arrive from the web container on the private Docker network.
+      TRUST_PROXY: uniquelocal
+      FILES_DIR: /data/files
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_EMBEDDING_MODEL: ${GEMINI_EMBEDDING_MODEL:-gemini-embedding-001}
+      USE_LITELM: ${USE_LITELM:-true}
+      GLM_PROXY_URL: ${GLM_PROXY_URL:-${ANTHROPIC_BASE_URL:-}}
+      GLM_PROXY_KEY: ${GLM_PROXY_KEY:-${ANTHROPIC_API_KEY:-}}
+      LLM_CHAIN: ${LLM_CHAIN:-gemini:gemini-3.8-flash,glm:glm-5,gemini:gemini-3.5-flash-lite}
+      LLM_FIRST_TOKEN_TIMEOUT_MS: ${LLM_FIRST_TOKEN_TIMEOUT_MS:-15000}
+      GATE_MIN_SIMILARITY: ${GATE_MIN_SIMILARITY:-0.60}
+      MAX_UPLOAD_MB: ${MAX_UPLOAD_MB:-25}
+      MAX_PDF_PAGES: ${MAX_PDF_PAGES:-500}
+      WORKER_CONCURRENCY: ${WORKER_CONCURRENCY:-2}
+    volumes:
+      - files:/data/files
+
+  web:
+    build:
+      context: .
+      dockerfile: apps/web/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      - api
+    environment:
+      API_INTERNAL_URL: http://api:4000
+    ports:
+      - "${WEB_PORT:-3000}:3000"
+
 volumes:
   pgdata:
+  files:

@@ -23,7 +23,9 @@ loadDotEnv();
 const config = loadConfig();
 const { db, pool } = createDb(config.DATABASE_URL);
 
-const gemini = config.GEMINI_API_KEY ? new GoogleGenAI({ apiKey: config.GEMINI_API_KEY }) : null;
+const gemini = config.GEMINI_API_KEY
+  ? new GoogleGenAI({ apiKey: config.GEMINI_API_KEY, httpOptions: { timeout: 60_000 } })
+  : null;
 // Explicit base URL: the SDK would otherwise read ANTHROPIC_BASE_URL on its own.
 const glm =
   config.USE_LITELM && config.GLM_PROXY_URL && config.GLM_PROXY_KEY

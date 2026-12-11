@@ -84,31 +84,38 @@ function numberWeight(n: string): number {
  * numbers are the dangerous failure), and the claim's content words must largely appear there.
  * The quote is the passage sentence sharing the most words with the claim, copied verbatim.
  */
+/** Negation and exclusion: a claim and its source must agree on these, like they must on numbers. */
+const NEGATION =
+  /\b(?:not|no|never|none|nor|neither|without|except|unless|cannot)\b|n't\b|\bexclu/i;
+
 function support(claim: string, passage: string): { ok: boolean; quote: string } {
+  const claimNumbers = numbers(claim);
   const passageNumbers = new Set(numbers(passage));
-  if (numbers(claim).some((n) => !passageNumbers.has(n))) return { ok: false, quote: '' };
+  if (claimNumbers.some((n) => !passageNumbers.has(n))) return { ok: false, quote: '' };
   const claimWords = words(claim);
   const passageWords = words(passage);
   let shared = 0;
   for (const w of claimWords) if (passageWords.has(w)) shared++;
-  const ok =
-    claimWords.size === 0
-      ? numbers(claim).length > 0
-      : shared / claimWords.size >= 0.3 || shared >= 3;
-  if (!ok) return { ok: false, quote: '' };
+  // A real majority of the claim must be in the passage; matched figures count as evidence.
+  const total = claimWords.size + claimNumbers.length;
+  if (total === 0 || (shared + claimNumbers.length) / total < 0.6) return { ok: false, quote: '' };
+
+  // The quote must also agree in polarity: "is not covered" is never backed by "is covered".
+  const negative = NEGATION.test(claim);
   let best = '';
-  let bestScore = -1;
+  let bestScore = 0;
   for (const sentence of sentencesOf(passage)) {
+    if (NEGATION.test(sentence) !== negative) continue;
     const sw = words(sentence);
     let score = 0;
     for (const w of claimWords) if (sw.has(w)) score++;
-    for (const n of numbers(claim)) if (numbers(sentence).includes(n)) score += numberWeight(n);
+    for (const n of claimNumbers) if (numbers(sentence).includes(n)) score += numberWeight(n);
     if (score > bestScore) {
       bestScore = score;
       best = sentence;
     }
   }
-  return { ok: true, quote: best || passage.slice(0, 300) };
+  return best ? { ok: true, quote: best } : { ok: false, quote: '' };
 }
 
 /** A sentence that asserts something: four or more words and not a lead-in ending in a colon. */

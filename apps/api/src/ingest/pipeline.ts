@@ -1,7 +1,7 @@
 import type { ParseReport } from '@cited/shared';
-import { eq } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import type { AppDeps } from '../app';
-import { chunks, documents, documentVersions } from '../db/schema';
+import { chunks, documents, documentVersions, jobs } from '../db/schema';
 import { type Tx, withUser } from '../db/withUser';
 import { chunkDocument, countTables, embeddingInput } from './chunk';
 import { parseDocx } from './parse/docx';
@@ -10,8 +10,23 @@ import { parseText } from './parse/text';
 import { IngestError, type ParsedDoc } from './types';
 
 export type IngestDeps = Pick<AppDeps, 'config' | 'db' | 'store' | 'embedder'>;
-export type IngestJob = { id: string; userId: string; versionId: string; attempts: number };
+export type IngestJob = {
+  id: string;
+  userId: string;
+  versionId: string;
+  attempts: number;
+  /** The worker holding the job. Writes are allowed only while it still holds it. */
+  lockedBy: string;
+};
 
+/** Another worker took the job over (this run was too slow), so this run must not write. */
+export class LostLockError extends Error {
+  constructor() {
+    super('job lock lost');
+  }
+}
+
+// Passages per embed() call; the embedder splits further by its own token budget.
 const EMBED_BATCH = 96;
 const INSERT_BATCH = 200;
 
@@ -55,13 +70,19 @@ export async function runIngest(deps: IngestDeps, job: IngestJob): Promise<'done
   const drafts = chunkDocument(parsed);
   if (drafts.length === 0) throw new IngestError('no_text');
 
-  const progress = (done: number) =>
-    withUser(db, job.userId, (tx) =>
+  // Progress doubles as the job's heartbeat: a fresh locked_at stops other workers reclaiming it.
+  const progress = async (done: number) => {
+    await db
+      .update(jobs)
+      .set({ lockedAt: new Date() })
+      .where(and(eq(jobs.id, job.id), eq(jobs.lockedBy, job.lockedBy)));
+    await withUser(db, job.userId, (tx) =>
       tx
         .update(documentVersions)
         .set({ status: 'embedding', progress: { done, total: drafts.length } })
         .where(eq(documentVersions.id, job.versionId)),
     );
+  };
   await progress(0);
   const vectors: number[][] = [];
   for (let i = 0; i < drafts.length; i += EMBED_BATCH) {
@@ -92,6 +113,11 @@ export async function runIngest(deps: IngestDeps, job: IngestJob): Promise<'done
   };
 
   await withUser(db, job.userId, async (tx) => {
+    // Write only while this worker still holds the job; the row lock serialises competing runs.
+    const held = await tx.execute(
+      sql`select 1 from jobs where id = ${job.id} and locked_by = ${job.lockedBy} for update`,
+    );
+    if (held.rows.length === 0) throw new LostLockError();
     await tx.delete(chunks).where(eq(chunks.versionId, job.versionId));
     for (let i = 0; i < drafts.length; i += INSERT_BATCH) {
       await tx.insert(chunks).values(

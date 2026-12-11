@@ -6,6 +6,8 @@ const INGEST_ERRORS: Record<string, string> = {
     'No readable text was found. If this is a scan, page transcription arrives in the next update.',
   storage_missing: 'The uploaded file is missing. Upload it again.',
   embedding_failed: 'Indexing stopped while contacting the search service. Retry in a minute.',
+  interrupted:
+    'Indexing kept stopping on this file. It may be unusually large or complex; try splitting it.',
   internal: 'Something went wrong while indexing. Retry, or upload the file again.',
 };
 

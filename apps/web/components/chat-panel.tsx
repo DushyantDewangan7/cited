@@ -134,7 +134,8 @@ export function ChatPanel({
           id="chat-select"
           value={chatId ?? ''}
           onChange={(e) => (e.target.value ? setChatId(e.target.value) : newChat())}
-          className="h-8 max-w-[16rem] min-w-0 truncate rounded-md border border-input bg-background px-2 text-sm"
+          disabled={pending !== null}
+          className="h-8 max-w-[16rem] min-w-0 truncate rounded-md border border-input bg-background px-2 text-sm disabled:opacity-60"
         >
           <option value="">New conversation</option>
           {chats?.map((c) => (
@@ -147,7 +148,7 @@ export function ChatPanel({
           variant="ghost"
           size="sm"
           onClick={newChat}
-          disabled={!chatId && messages.length === 0}
+          disabled={pending !== null || (!chatId && messages.length === 0)}
         >
           New
         </Button>
