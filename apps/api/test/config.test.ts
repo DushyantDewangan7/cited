@@ -15,7 +15,7 @@ describe('loadConfig', () => {
     expect(c.MAX_UPLOAD_MB).toBe(25);
     expect(c.MAX_PDF_PAGES).toBe(500);
     expect(c.GEMINI_EMBEDDING_MODEL).toBe('gemini-embedding-001');
-    expect(c.LLM_CHAIN).toBe('gemini:gemini-3.8-flash,glm:glm-5,gemini:gemini-3.5-flash-lite');
+    expect(c.LLM_CHAIN).toBe('gemini:gemini-3.5-flash-lite,glm:glm-5,gemini:gemini-3.8-flash');
     expect(c.LLM_FIRST_TOKEN_TIMEOUT_MS).toBe(15_000);
     expect(c.COOKIE_SECURE).toBe(false);
     expect(c.RUN_WORKER).toBe(true);

@@ -27,7 +27,7 @@ const schema = z.object({
   LLM_CHAIN: z
     .string()
     .min(1)
-    .default('gemini:gemini-3.8-flash,glm:glm-5,gemini:gemini-3.5-flash-lite'),
+    .default('gemini:gemini-3.5-flash-lite,glm:glm-5,gemini:gemini-3.8-flash'),
   LLM_FIRST_TOKEN_TIMEOUT_MS: z.coerce.number().int().positive().default(15_000),
   // An answer whose model goes quiet this long after it started ends, keeping what was shown.
   LLM_STALL_TIMEOUT_MS: z.coerce.number().int().positive().default(30_000),
