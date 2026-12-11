@@ -134,6 +134,8 @@ export type CitationDto = {
   pageEnd: number | null;
   /** Copied verbatim from the passage, never written by the model. */
   citedText: string;
+  /** The whole passage the quote sits in, for reading it in context. Null once deleted. */
+  passage: string | null;
   /** The cited version has since been replaced by a newer one. */
   superseded: boolean;
 };

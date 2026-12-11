@@ -3,16 +3,20 @@
 import type { UserDto } from '@cited/shared';
 import { useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
+import { ChatPanel } from '@/components/chat-panel';
 import { DocumentsPanel } from '@/components/documents-panel';
+import { SourcePanel } from '@/components/source-panel';
 import { Button } from '@/components/ui/button';
 import { ApiError, api } from '@/lib/api';
+import type { Selected } from '@/lib/chat';
 import { useDocuments } from '@/lib/documents';
 
 export default function Workspace() {
   const router = useRouter();
   const [user, setUser] = useState<UserDto | null>(null);
   const { docs, loadError, refresh } = useDocuments();
-  const [selectedDocId, setSelectedDocId] = useState<string | null>(null);
+  const [scopeDocId, setScopeDocId] = useState<string | null>(null);
+  const [selected, setSelected] = useState<Selected | null>(null);
 
   useEffect(() => {
     api<UserDto>('/auth/me')
@@ -36,7 +40,7 @@ export default function Workspace() {
   }
 
   return (
-    <div className="flex h-dvh flex-col">
+    <div className="flex min-h-dvh flex-col lg:h-dvh">
       <header className="flex items-center justify-between gap-4 px-5 py-3">
         <p className="text-lg font-semibold tracking-[-0.01em]">Cited</p>
         <div className="flex items-center gap-3 text-sm">
@@ -46,16 +50,22 @@ export default function Workspace() {
           </Button>
         </div>
       </header>
-      <main className="grid min-h-0 flex-1 gap-3 px-3 pb-3 lg:grid-cols-[19rem_minmax(0,1fr)_24rem]">
+      <main className="grid flex-1 gap-3 px-3 pb-3 lg:min-h-0 lg:grid-cols-[19rem_minmax(0,1fr)_25rem]">
         <DocumentsPanel
           docs={docs}
           loadError={loadError}
           refresh={refresh}
-          selectedId={selectedDocId}
-          onSelect={setSelectedDocId}
+          selectedId={scopeDocId}
+          onSelect={setScopeDocId}
         />
-        <section className="rounded-xl bg-card p-4">Ask</section>
-        <section className="hidden rounded-xl bg-card p-4 lg:block">Source</section>
+        <ChatPanel
+          docs={docs}
+          scopeDocId={scopeDocId}
+          onClearScope={() => setScopeDocId(null)}
+          selected={selected}
+          onSelect={setSelected}
+        />
+        <SourcePanel selected={selected} onClose={() => setSelected(null)} />
       </main>
     </div>
   );

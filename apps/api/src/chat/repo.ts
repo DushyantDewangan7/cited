@@ -170,6 +170,7 @@ export async function saveAssistantMessage(
       pageStart: c.passage.pageStart,
       pageEnd: c.passage.pageEnd,
       citedText: c.citedText,
+      passage: c.passage.content,
       superseded: false,
     })),
     passages: input.passages ? input.passages.map(passageDto) : null,
@@ -189,6 +190,7 @@ export async function listMessages(tx: Tx, chatId: string): Promise<MessageDto[]
   const cited = await tx
     .select({
       c: citations,
+      passage: chunks.content,
       title: documents.title,
       versionNo: documentVersions.versionNo,
       versionStatus: documentVersions.status,
@@ -196,6 +198,7 @@ export async function listMessages(tx: Tx, chatId: string): Promise<MessageDto[]
     .from(citations)
     .innerJoin(documents, eq(documents.id, citations.documentId))
     .innerJoin(documentVersions, eq(documentVersions.id, citations.versionId))
+    .leftJoin(chunks, eq(chunks.id, citations.chunkId))
     .where(
       inArray(
         citations.messageId,
@@ -228,6 +231,7 @@ export async function listMessages(tx: Tx, chatId: string): Promise<MessageDto[]
         pageStart: x.c.pageStart,
         pageEnd: x.c.pageEnd,
         citedText: x.c.citedText,
+        passage: x.passage ?? null,
         superseded: x.versionStatus === 'superseded',
       }));
     const passages: PassageDto[] | null = m.passageRefs

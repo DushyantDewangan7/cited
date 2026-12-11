@@ -79,13 +79,14 @@ export function createLlmChain(
         req.signal?.removeEventListener('abort', relay);
         if (req.signal?.aborted) throw err;
         if (isRateLimit(err)) coolingUntil.set(provider.id, now() + cooldownMs);
+        const status = (err as { status?: number })?.status;
         opts.onSkip?.(
           provider.id,
           err instanceof FirstTokenTimeout
             ? 'timeout'
             : isRateLimit(err)
               ? 'rate_limited'
-              : ((err as Error)?.name ?? 'Error'),
+              : `${(err as Error)?.name ?? 'Error'}${status ? ` ${status}` : ''}`,
         );
         failures.push(err);
         continue;
@@ -119,24 +120,46 @@ export function createLlmChain(
   };
 }
 
-/** Gemini through Google's SDK. Thinking is off: it adds seconds and these tasks don't need it. */
+// Ways to keep thinking to a minimum, most preferred first. Gemini models disagree on which they
+// accept (3.8 Flash refuses "minimal", 3.5 Flash-Lite refuses a zero budget), so each model
+// learns its own on first use.
+const THINKING: (Record<string, unknown> | undefined)[] = [
+  { thinkingLevel: 'minimal' },
+  { thinkingBudget: 0 },
+  undefined,
+];
+
+/** Gemini through Google's SDK, with as little thinking as the model allows: it costs seconds. */
 export function geminiProvider(ai: GoogleGenAI, model: string): LlmProvider {
+  let known: number | null = null;
   return {
     id: model,
     async *stream(req, signal) {
-      const response = await ai.models.generateContentStream({
-        model,
-        contents: [{ role: 'user', parts: [{ text: req.prompt }] }],
-        config: {
-          systemInstruction: req.system,
-          maxOutputTokens: req.maxTokens,
-          thinkingConfig: { thinkingBudget: 0 },
-          abortSignal: signal,
-        },
-      });
-      for await (const chunk of response) {
-        const text = chunk.text;
-        if (text) yield text;
+      const options = known === null ? [0, 1, 2] : [known];
+      for (const index of options) {
+        let response: AsyncIterable<{ text?: string }>;
+        try {
+          response = await ai.models.generateContentStream({
+            model,
+            contents: [{ role: 'user', parts: [{ text: req.prompt }] }],
+            config: {
+              systemInstruction: req.system,
+              maxOutputTokens: req.maxTokens,
+              ...(THINKING[index] ? { thinkingConfig: THINKING[index] } : {}),
+              abortSignal: signal,
+            },
+          });
+        } catch (err) {
+          const badRequest = (err as { status?: number }).status === 400;
+          if (badRequest && known === null && index < options.length - 1) continue;
+          throw err;
+        }
+        known = index;
+        for await (const chunk of response) {
+          const text = chunk.text;
+          if (text) yield text;
+        }
+        return;
       }
     },
   };
