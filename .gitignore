@@ -14,3 +14,6 @@ data/
 Thumbs.db
 .vscode/
 .idea/
+
+# Evaluation documents (public, fetched by eval/fetch-docs.sh)
+eval/docs/
