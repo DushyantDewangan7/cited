@@ -93,6 +93,19 @@ describe('createS3Store', () => {
     expect([...objects.keys()]).toEqual([`files/${B}/${V1}`]);
   });
 
+  it('fails when S3 refuses part of a removal, so the deletion is kept to retry', async () => {
+    const { client, objects } = fakeS3();
+    const store = createS3Store(client, 'bucket');
+    await store.save(A, V1, Buffer.from('one'));
+    const send = client.send.bind(client);
+    client.send = (async (cmd: { constructor: { name: string } }) =>
+      cmd.constructor.name === 'DeleteObjectsCommand'
+        ? { Errors: [{ Key: `files/${A}/${V1}`, Code: 'InternalError' }] }
+        : send(cmd as never)) as never;
+    await expect(store.removeUser(A)).rejects.toThrow();
+    expect([...objects.keys()]).toEqual([`files/${A}/${V1}`]);
+  });
+
   it("reads a staged upload only under the caller's own id", async () => {
     const { client, objects } = fakeS3();
     const store = createS3Store(client, 'bucket');

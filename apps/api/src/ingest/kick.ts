@@ -3,11 +3,11 @@ import { log } from '../lib/log';
 
 /**
  * Starts the indexing worker. In the serverless deployment the worker is its own Lambda, which
- * runs only when something asks it to: an upload, a retry, or the document list noticing work
- * still waiting (a crashed or timed-out run, a retry whose wait has passed). Locally the
- * in-process worker polls on its own, so this does nothing.
+ * runs only when something asks it to: an upload, a retry, the document list noticing work
+ * still waiting (a crashed or timed-out run, a retry whose wait has passed), or a delete whose
+ * files the store refused. Locally the in-process worker polls on its own, so this does nothing.
  */
-export type WorkerKick = (reason: 'upload' | 'poll') => void | Promise<void>;
+export type WorkerKick = (reason: 'upload' | 'poll' | 'sweep') => void | Promise<void>;
 
 export const noKick: WorkerKick = () => undefined;
 

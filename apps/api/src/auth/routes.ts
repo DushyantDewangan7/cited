@@ -13,6 +13,7 @@ import { chats, chunks, documents, documentVersions, fileDeletions, users } from
 import { withUser } from '../db/withUser';
 import { sweepFiles } from '../files/sweeper';
 import { HttpError } from '../http/errors';
+import { createRateStore } from '../http/rateStore';
 import { parseBody } from '../http/validate';
 import { requireUser, sessionToken } from './middleware';
 import { burnPasswordCheck, hashPassword, verifyPassword } from './passwords';
@@ -44,9 +45,12 @@ export function authRouter(deps: AppDeps): Router {
     res.cookie(SESSION_COOKIE, token, { ...cookieBase, expires: expiresAt });
   }
 
+  const windowMs = 15 * 60 * 1000;
   const limiter = rateLimit({
-    windowMs: 15 * 60 * 1000,
+    windowMs,
     limit: 20,
+    // One count for every server, so many Lambda instances can't each allow 20.
+    store: createRateStore(db, windowMs),
     standardHeaders: 'draft-8',
     legacyHeaders: false,
     skip: () => config.NODE_ENV === 'test',
@@ -116,7 +120,9 @@ export function authRouter(deps: AppDeps): Router {
       await tx.delete(users).where(eq(users.id, userId));
       return summary;
     });
-    await sweepFiles(db, deps.store, { userId }).catch(() => undefined);
+    // The account is gone; files the store refuses are retried by the worker, started now.
+    const left = await sweepFiles(db, deps.store, { userId }).catch(() => 1);
+    if (left > 0) await deps.kick('sweep');
     res.clearCookie(SESSION_COOKIE, cookieBase);
     res.json(removed);
   });

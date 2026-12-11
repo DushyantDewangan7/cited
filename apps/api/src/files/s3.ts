@@ -68,7 +68,14 @@ export function createS3Store(
       );
       const keys = (page.Contents ?? []).flatMap((o) => (o.Key ? [{ Key: o.Key }] : []));
       if (keys.length > 0) {
-        await s3.send(new DeleteObjectsCommand({ Bucket: bucket, Delete: { Objects: keys } }));
+        // S3 answers a batch delete with 200 and lists the keys it couldn't remove: those must
+        // fail the removal, so its record stays for the sweep to retry.
+        const result = await s3.send(
+          new DeleteObjectsCommand({ Bucket: bucket, Delete: { Objects: keys } }),
+        );
+        if (result.Errors?.length) {
+          throw new Error(`S3 kept ${result.Errors.length} of ${keys.length} objects`);
+        }
       }
       if (!page.IsTruncated) return;
       token = page.NextContinuationToken;

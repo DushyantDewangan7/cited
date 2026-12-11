@@ -1,5 +1,6 @@
 import { setTimeout as sleep } from 'node:timers/promises';
 import { sql } from 'drizzle-orm';
+import { sweepFiles } from '../files/sweeper';
 import { log } from '../lib/log';
 import type { IngestDeps } from './pipeline';
 import { queueReindex } from './reindex';
@@ -18,6 +19,10 @@ export async function drainQueue(
   deps: IngestDeps,
   opts: { workerId: string; stopAt: number },
 ): Promise<number> {
+  // Files a delete couldn't remove: nothing else retries them between requests on Lambda.
+  await sweepFiles(deps.db, deps.store).catch((err) =>
+    log.error('sweep_failed', { error: (err as Error)?.name ?? 'Error' }),
+  );
   await requeueStale(deps.db);
   await queueReindex(deps).catch((err) =>
     log.error('reindex_failed', { error: (err as Error)?.name ?? 'Error' }),

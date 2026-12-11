@@ -28,8 +28,8 @@ function fakeStaging() {
   return { staging, staged, tickets };
 }
 
-async function setup(opts: { staging?: boolean } = {}) {
-  const config = testConfig({ MAX_UPLOAD_MB: '5' });
+async function setup(opts: { staging?: boolean; perDay?: number } = {}) {
+  const config = testConfig({ MAX_UPLOAD_MB: '5', MAX_UPLOADS_PER_DAY: String(opts.perDay ?? 30) });
   const fake = fakeStaging();
   const kicks: string[] = [];
   const { app, deps } = await makeApp({
@@ -71,6 +71,49 @@ describe('uploads straight to storage', () => {
     expect(kicks).toEqual(['upload']);
     const jobs = await ownerQuery().query('select status from jobs');
     expect(jobs.rows).toEqual([{ status: 'queued' }]);
+  });
+
+  it('registers a ticket once: completing it again finds nothing', async () => {
+    const { app, staged } = await setup();
+    const { agent, userId } = await signedIn(app, 'a@example.com');
+    const pdf = await makePdf([['Uploaded once.']]);
+    const ticket = await agent
+      .post('/documents/uploads')
+      .send({ filename: 'a.pdf', size: pdf.length });
+    const complete = () =>
+      agent.post(`/documents/uploads/${ticket.body.uploadId}/complete`).send({ filename: 'a.pdf' });
+    staged.set(`${userId}/${ticket.body.uploadId}`, pdf);
+    expect((await complete()).status).toBe(201);
+    // S3 doesn't track a POST policy's use, so the same ticket can upload again within its life.
+    staged.set(`${userId}/${ticket.body.uploadId}`, await makePdf([['A different file.']]));
+    expect((await complete()).status).toBe(404);
+  });
+
+  it('counts tickets toward the daily limit, so a user cannot gather more than it allows', async () => {
+    const { app } = await setup({ perDay: 2 });
+    const { agent } = await signedIn(app, 'a@example.com');
+    const ask = () => agent.post('/documents/uploads').send({ filename: 'a.pdf', size: 100 });
+    expect((await ask()).status).toBe(201);
+    expect((await ask()).status).toBe(201);
+    const third = await ask();
+    expect(third.status).toBe(429);
+    expect(third.body.error).toBe('upload_limit');
+  });
+
+  it("doesn't give an upload back when its document is deleted", async () => {
+    const { app, staged } = await setup({ perDay: 1 });
+    const { agent, userId } = await signedIn(app, 'a@example.com');
+    const pdf = await makePdf([['Uploaded, then deleted.']]);
+    const ticket = await agent
+      .post('/documents/uploads')
+      .send({ filename: 'a.pdf', size: pdf.length });
+    staged.set(`${userId}/${ticket.body.uploadId}`, pdf);
+    const done = await agent
+      .post(`/documents/uploads/${ticket.body.uploadId}/complete`)
+      .send({ filename: 'a.pdf' });
+    expect((await agent.delete(`/documents/${done.body.document.id}`)).status).toBe(200);
+    const again = await agent.post('/documents/uploads').send({ filename: 'b.pdf', size: 100 });
+    expect(again.status).toBe(429);
   });
 
   it('refuses a file over the size limit before handing out a ticket', async () => {

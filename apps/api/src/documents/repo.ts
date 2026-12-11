@@ -1,7 +1,14 @@
 import type { DeletionReceiptDto, DocumentDto, DocumentVersionDto } from '@cited/shared';
 import { and, count, desc, eq, inArray, sql } from 'drizzle-orm';
 import { redactAnswers } from '../chat/repo';
-import { chunks, documents, documentVersions, fileDeletions, jobs } from '../db/schema';
+import {
+  chunks,
+  documents,
+  documentVersions,
+  fileDeletions,
+  jobs,
+  uploadTickets,
+} from '../db/schema';
 import type { Tx } from '../db/withUser';
 
 // Every function here runs inside withUser(): row-level security limits it to the caller's rows.
@@ -44,6 +51,28 @@ function documentDto(doc: DocRow, versions: VersionRow[], withVersions: boolean)
     createdAt: doc.createdAt.toISOString(),
     updatedAt: doc.updatedAt.toISOString(),
   };
+}
+
+/** Records an upload the user started; a direct upload's ticket is used at once. */
+export async function issueTicket(
+  tx: Tx,
+  ticket: { id: string; userId: string; used: boolean },
+): Promise<void> {
+  await tx.insert(uploadTickets).values({
+    id: ticket.id,
+    userId: ticket.userId,
+    usedAt: ticket.used ? new Date() : null,
+  });
+}
+
+/** Uses the caller's ticket once: false for a ticket already used, or one that isn't theirs. */
+export async function useTicket(tx: Tx, id: string): Promise<boolean> {
+  const used = await tx
+    .update(uploadTickets)
+    .set({ usedAt: new Date() })
+    .where(and(eq(uploadTickets.id, id), sql`${uploadTickets.usedAt} is null`))
+    .returning({ id: uploadTickets.id });
+  return used.length > 0;
 }
 
 export async function findDuplicate(tx: Tx, sha256: string): Promise<string | null> {

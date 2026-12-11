@@ -103,6 +103,7 @@ describe('row-level security', () => {
       'documents',
       'messages',
       'page_transcripts',
+      'upload_tickets',
     ]);
   });
 });

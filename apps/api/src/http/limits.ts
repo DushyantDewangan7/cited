@@ -5,10 +5,11 @@ import { HttpError } from './errors';
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 const COUNTS = {
+  // Every upload takes a ticket, kept when its document is deleted.
   uploads: {
     code: 'upload_limit',
     noun: 'files uploaded',
-    query: sql`select count(*)::int as n, min(created_at) as oldest from document_versions
+    query: sql`select count(*)::int as n, min(created_at) as oldest from upload_tickets
                where created_at > now() - interval '24 hours'`,
   },
   questions: {

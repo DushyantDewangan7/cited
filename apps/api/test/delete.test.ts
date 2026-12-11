@@ -15,7 +15,12 @@ import { makePdf, makeScanPdf, PASSWORD, signedIn } from './fixtures';
 import { makeApp, ownerQuery, resetDb, testConfig } from './helpers';
 
 async function setup(
-  opts: { llm?: Llm; store?: (disk: FileStore) => FileStore; transcriber?: PageTranscriber } = {},
+  opts: {
+    llm?: Llm;
+    store?: (disk: FileStore) => FileStore;
+    transcriber?: PageTranscriber;
+    kicks?: string[];
+  } = {},
 ) {
   const llm = opts.llm ?? fakeLlm(() => 'The flood deductible is 5,000 per claim [1].');
   const config = testConfig();
@@ -27,6 +32,9 @@ async function setup(
     answerer: createAnswerer(llm),
     rewriter: createRewriter(llm),
     transcriber: opts.transcriber ?? null,
+    kick: (reason) => {
+      opts.kicks?.push(reason);
+    },
   });
   return { app, deps, filesDir: config.FILES_DIR };
 }
@@ -220,6 +228,33 @@ describe('deleting a document', () => {
 
     expect(existsSync(join(filesDir, userId, versionId))).toBe(false);
     expect(await count('select count(*)::int as n from file_deletions', [])).toBe(0);
+  });
+
+  it('starts the worker to retry, before answering, when a file could not be removed', async () => {
+    // On Lambda nothing else runs between requests: the worker's sweep is the only retry.
+    const kicks: string[] = [];
+    let refusals = 1;
+    const { app, deps } = await setup({
+      kicks,
+      store: (disk) => ({
+        ...disk,
+        async removeVersion(userId, versionId) {
+          if (refusals-- > 0) throw new Error('SlowDown');
+          await disk.removeVersion(userId, versionId);
+        },
+      }),
+    });
+    const { agent } = await signedIn(app, 'a@example.com');
+    const first = await uploadReady(agent, deps, ['Text.'], 'a.pdf');
+    const second = await uploadReady(agent, deps, ['More text.'], 'b.pdf');
+    kicks.length = 0;
+    expect((await agent.delete(`/documents/${first.documentId}`)).status).toBe(200);
+    expect(kicks).toEqual(['sweep']);
+    // A delete whose files went at once starts nothing.
+    kicks.length = 0;
+    await sweepFiles(deps.db, deps.store);
+    expect((await agent.delete(`/documents/${second.documentId}`)).status).toBe(200);
+    expect(kicks).toEqual([]);
   });
 });
 

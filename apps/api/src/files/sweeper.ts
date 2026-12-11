@@ -6,19 +6,21 @@ import type { FileStore } from './store';
 
 /**
  * Removes files whose rows were deleted. A delete calls this for its own user right after it
- * commits; the worker calls it every minute for anything the disk refused the first time.
+ * commits; the worker calls it for anything the store refused the first time: every minute in
+ * process, at the start of each run on Lambda. Returns how many deletions are still waiting.
  */
 export async function sweepFiles(
   db: Db,
   store: FileStore,
   only?: { userId: string },
-): Promise<void> {
+): Promise<number> {
   const pending = await db
     .select()
     .from(fileDeletions)
     .where(only ? eq(fileDeletions.userId, only.userId) : undefined)
     .orderBy(asc(fileDeletions.createdAt))
     .limit(500);
+  let left = 0;
   for (const row of pending) {
     try {
       if (row.versionId) await store.removeVersion(row.userId, row.versionId);
@@ -27,6 +29,7 @@ export async function sweepFiles(
         .delete(fileDeletions)
         .where(and(eq(fileDeletions.id, row.id), eq(fileDeletions.userId, row.userId)));
     } catch (err) {
+      left++;
       log.warn('file_delete_failed', {
         userId: row.userId,
         versionId: row.versionId,
@@ -34,4 +37,5 @@ export async function sweepFiles(
       });
     }
   }
+  return left;
 }

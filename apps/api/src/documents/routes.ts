@@ -26,9 +26,11 @@ import {
   findDuplicate,
   getDocument,
   getVersion,
+  issueTicket,
   listDocuments,
   lockDocument,
   requeueVersion,
+  useTicket,
   versionDto,
 } from './repo';
 
@@ -166,9 +168,10 @@ export function documentsRouter(deps: AppDeps): Router {
     const userId = req.user?.id ?? '';
     const file = req.file;
     if (!file) throw new HttpError(400, 'missing_file', 'Choose a file to upload.');
-    await withUser(db, userId, (tx) =>
-      enforceDailyLimit(tx, 'uploads', config.MAX_UPLOADS_PER_DAY),
-    );
+    await withUser(db, userId, async (tx) => {
+      await enforceDailyLimit(tx, 'uploads', config.MAX_UPLOADS_PER_DAY);
+      await issueTicket(tx, { id: randomUUID(), userId, used: true });
+    });
     const targetDocument = req.body?.documentId ? idParam(req.body.documentId) : null;
     const result = await register(
       userId,
@@ -190,10 +193,12 @@ export function documentsRouter(deps: AppDeps): Router {
     if (body.size > maxBytes) {
       throw new HttpError(413, 'file_too_large', `Files can be up to ${config.MAX_UPLOAD_MB} MB.`);
     }
-    await withUser(db, userId, (tx) =>
-      enforceDailyLimit(tx, 'uploads', config.MAX_UPLOADS_PER_DAY),
-    );
+    // The ticket counts toward the daily limit as soon as it's handed out.
     const uploadId = randomUUID();
+    await withUser(db, userId, async (tx) => {
+      await enforceDailyLimit(tx, 'uploads', config.MAX_UPLOADS_PER_DAY);
+      await issueTicket(tx, { id: uploadId, userId, used: false });
+    });
     const ticket = await staging.createUpload(userId, uploadId, maxBytes);
     const dto: UploadTicketDto = { uploadId, ...ticket };
     res.status(201).json(dto);
@@ -207,6 +212,12 @@ export function documentsRouter(deps: AppDeps): Router {
     // Only the caller's own prefix is read: another user's upload id finds nothing.
     const buffer = await staging.readUpload(userId, uploadId);
     if (!buffer) throw new HttpError(404, 'not_found');
+    // A ticket registers one file. Storage can't enforce that: a POST policy works until it
+    // expires, so the same ticket could upload again.
+    if (!(await withUser(db, userId, (tx) => useTicket(tx, uploadId)))) {
+      await staging.discardUpload(userId, uploadId).catch(() => undefined);
+      throw new HttpError(404, 'not_found');
+    }
     const result = await register(userId, { buffer, name: body.filename }, body.documentId ?? null);
     await staging.discardUpload(userId, uploadId).catch(() => undefined);
     res.status(201).json(result);
@@ -225,9 +236,11 @@ export function documentsRouter(deps: AppDeps): Router {
     const id = idParam(req.params.id);
     const receipt = await withUser(db, userId, (tx) => deleteDocument(tx, id));
     if (!receipt) throw new HttpError(404, 'not_found');
-    // Rows are gone; now the files. Any the disk refuses are retried by the worker's sweep, so a
-    // failure here must not turn a delete that already happened into an error.
-    await sweepFiles(db, store, { userId }).catch(() => undefined);
+    // Rows are gone; now the files. Any the store refuses are retried by the worker's sweep, so a
+    // failure here must not turn a delete that already happened into an error. The worker is
+    // started before answering: on Lambda nothing runs once the response is sent.
+    const left = await sweepFiles(db, store, { userId }).catch(() => 1);
+    if (left > 0) await kick('sweep');
     res.json(receipt);
   });
 

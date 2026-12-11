@@ -32,6 +32,21 @@ const statuses = async () =>
 describe('drainQueue', () => {
   beforeEach(resetDb);
 
+  it('removes files a delete could not, before anything else', async () => {
+    const { deps } = await setup();
+    const userId = '55555555-5555-4555-8555-555555555555';
+    const versionId = '66666666-6666-4666-8666-666666666666';
+    await deps.store.save(userId, versionId, Buffer.from('a deleted document'));
+    await ownerQuery().query('insert into file_deletions (user_id, version_id) values ($1, $2)', [
+      userId,
+      versionId,
+    ]);
+    await drainQueue(deps, { workerId: 'w', stopAt: Date.now() + 60_000 });
+    expect(await deps.store.size(userId, versionId)).toBeNull();
+    const left = await ownerQuery().query('select count(*)::int as n from file_deletions');
+    expect(left.rows[0]).toEqual({ n: 0 });
+  });
+
   it('works through every ready job, then stops', async () => {
     const { app, deps } = await setup();
     await queueTwo(app);

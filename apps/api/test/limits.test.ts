@@ -44,10 +44,8 @@ describe('daily limits per user', () => {
     const other = await b.agent.post('/documents').attach('file', await pdf('B file'), 'b.pdf');
     expect(other.status).toBe(201);
 
-    // A day later the window has moved on.
-    await ownerQuery().query(
-      `update document_versions set created_at = now() - interval '25 hours'`,
-    );
+    // A day later the window has moved on: the uploads it counted were started 25 hours ago.
+    await ownerQuery().query(`update upload_tickets set created_at = now() - interval '25 hours'`);
     const later = await a.agent.post('/documents').attach('file', await pdf('File 4'), '4.pdf');
     expect(later.status).toBe(201);
   });

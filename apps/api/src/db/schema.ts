@@ -130,6 +130,16 @@ export const citations = pgTable('citations', {
   createdAt: createdAt(),
 });
 
+/** Uploads a user started; the daily upload limit counts these. A ticket registers one file. */
+export const uploadTickets = pgTable('upload_tickets', {
+  id: uuid('id').primaryKey(),
+  userId: uuid('user_id')
+    .notNull()
+    .references(() => users.id, { onDelete: 'cascade' }),
+  createdAt: createdAt(),
+  usedAt: timestamp('used_at', { withTimezone: true }),
+});
+
 export const fileDeletions = pgTable('file_deletions', {
   id: uuid('id').primaryKey().defaultRandom(),
   userId: uuid('user_id').notNull(),
