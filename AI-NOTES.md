@@ -1,0 +1,53 @@
+# AI notes
+
+Where AI output was wrong, why it looked right, what caught it, and what changed so it doesn't
+happen again. Newest first. The best entry becomes the README's "where the AI was wrong" section.
+
+## 2026-12-11: the starting plan, reviewed before any code
+
+The build started from an AI-written plan. Reviewing it against the brief before writing code
+caught these. Each became a rule in `CLAUDE.md`.
+
+### The refusal rule could never fire
+
+- **What the AI produced:** "If the fused top score is below threshold, return 'I couldn't find
+  this in your documents'", where the fused score is reciprocal rank fusion (RRF, k=60).
+- **Why it looked right:** thresholding a retrieval score is a common way to abstain, and "fused
+  score" reads like a relevance score.
+- **What caught it:** working the formula. RRF is `sum(1 / (60 + rank))`, so the top hit always
+  scores between 1/61 and 2/61, whether the question is answerable or not. No threshold separates
+  the two. To be shown with real numbers in the M7 evaluation.
+- **What changed:** the gate reads the best cosine similarity, an absolute score; Claude can also
+  refuse; uncited sentences are flagged. CLAUDE.md rule 5.
+
+### Keyword search required every word
+
+- **What the AI produced:** `plainto_tsquery('english', $question)` for the keyword half.
+- **Why it looked right:** it is the textbook Postgres full-text call.
+- **What caught it:** it ANDs every non-stop word, so a natural question matches almost no chunk
+  and the keyword half silently returns nothing.
+- **What changed:** an OR of the question's lexemes, ranked with `ts_rank_cd`. CLAUDE.md rule 6.
+
+### A shared parse cache leaked across users
+
+- **What the AI produced:** "cache by sha256(page bytes) so re-uploads and retries are free."
+- **Why it looked right:** content-addressed caches are a standard cost saver.
+- **What caught it:** the privacy quote ("or anything taken from them"): a second user uploading
+  the same file gets a faster, free parse, which reveals someone else has it.
+- **What changed:** every cache key includes the user id. CLAUDE.md rule 4.
+
+### The schedule ran past the deadline
+
+- **What the AI produced:** a 48-hour plan whose "Day 3 morning" held the README, AI notes, demo
+  video and final QA.
+- **Why it looked right:** it priced in two sleeps and breaks, which sounds careful.
+- **What caught it:** pinning it to the clock. Read at 01:00 Friday, the brief is due about 01:00
+  Sunday; Day 3 morning is Sunday 08:00 to 14:00.
+- **What changed:** Claude builds through the first night; submission is planned for Saturday.
+
+### Also corrected in review
+
+- Web on Vercel and API on Railway makes the session cookie third-party, which Safari and private
+  windows drop. The browser now talks only to the web origin. CLAUDE.md rule 10.
+- An HNSW index filtered by user returns fewer than k rows for small tenants (pgvector filters
+  after the index scan). v1 uses exact search over the user's own rows.

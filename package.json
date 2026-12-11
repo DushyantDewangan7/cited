@@ -1,0 +1,32 @@
+{
+  "name": "cited",
+  "private": true,
+  "description": "Chat with your documents: grounded answers with exact-quote citations, or a refusal.",
+  "packageManager": "pnpm@10.31.0",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "db:up": "docker compose up -d --wait db",
+    "db:migrate": "pnpm --filter @cited/api migrate",
+    "dev": "pnpm db:up && pnpm db:migrate && pnpm --parallel --filter @cited/api --filter @cited/web dev",
+    "test": "pnpm -r --if-present test",
+    "typecheck": "pnpm -r --if-present typecheck",
+    "lint": "biome check .",
+    "format": "biome check --write ."
+  },
+  "pnpm": {
+    "onlyBuiltDependencies": [
+      "@biomejs/biome",
+      "esbuild",
+      "sharp",
+      "@node-rs/argon2",
+      "unrs-resolver"
+    ]
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2.6.10",
+    "@types/node": "^26.6.12",
+    "typescript": "^7.0.2"
+  }
+}
