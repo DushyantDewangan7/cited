@@ -4,6 +4,7 @@ import { and, eq, sql } from 'drizzle-orm';
 import type { Db } from '../db/client';
 import { documentVersions, jobs } from '../db/schema';
 import { withUser } from '../db/withUser';
+import { sweepFiles } from '../files/sweeper';
 import { log } from '../lib/log';
 import { type IngestDeps, type IngestJob, LostLockError, runIngest } from './pipeline';
 import { queueReindex } from './reindex';
@@ -152,7 +153,10 @@ export function startWorker(
     .then((n) => n > 0 && log.info('reindex_queued', { versions: n, model: deps.embedder.model }))
     .catch((err) => log.error('reindex_failed', { error: (err as Error)?.name ?? 'Error' }));
   const loops = Array.from({ length: opts.concurrency }, (_, i) => loop(i));
-  const timer = setInterval(() => void requeueStale(deps.db).catch(() => undefined), 60_000);
+  const timer = setInterval(() => {
+    void requeueStale(deps.db).catch(() => undefined);
+    void sweepFiles(deps.db, deps.store).catch(() => undefined);
+  }, 60_000);
   log.info('worker_started', { concurrency: opts.concurrency });
   return {
     async stop() {

@@ -6,12 +6,14 @@ import multer from 'multer';
 import type { AppDeps } from '../app';
 import { requireUser } from '../auth/middleware';
 import { withUser } from '../db/withUser';
+import { sweepFiles } from '../files/sweeper';
 import { HttpError } from '../http/errors';
 import { idParam } from '../http/params';
 import { detectFileType, MIME_TYPES } from './detect';
 import {
   addVersion,
   createDocument,
+  deleteDocument,
   enqueueIngest,
   findDuplicate,
   getDocument,
@@ -143,6 +145,16 @@ export function documentsRouter(deps: AppDeps): Router {
     const doc = await withUser(db, userId, (tx) => getDocument(tx, id));
     if (!doc) throw new HttpError(404, 'not_found');
     res.json(doc);
+  });
+
+  router.delete('/:id', async (req, res) => {
+    const userId = req.user?.id ?? '';
+    const id = idParam(req.params.id);
+    const receipt = await withUser(db, userId, (tx) => deleteDocument(tx, id));
+    if (!receipt) throw new HttpError(404, 'not_found');
+    // Rows are gone; now the files. Any the disk refuses are retried by the worker's sweep.
+    await sweepFiles(db, store, { userId });
+    res.json(receipt);
   });
 
   router.get('/:id/versions/:versionId/file', async (req, res) => {

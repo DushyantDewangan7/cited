@@ -16,7 +16,10 @@ const STOP_WORDS = new Set(
     'a an and are as at be been but by for from had has have how i if in into is it its of on or ' +
     'our so that the their them then there these they this those to was were what when where ' +
     'which who will with you your do does did can could should would may might must not no ' +
-    'also only any all each per than such about after before over under up out more most'
+    'also only any all each per than such about after before over under up out more most ' +
+    // Attribution: how an answer says where a fact comes from, not the fact itself.
+    'according document documents version versions older newer earlier later previous ' +
+    'previously current currently latest now states stated says said whereas while passage'
   ).split(' '),
 );
 
@@ -88,19 +91,27 @@ function numberWeight(n: string): number {
 const NEGATION =
   /\b(?:not|no|never|none|nor|neither|without|except|unless|cannot)\b|n't\b|\bexclu/i;
 
-function support(claim: string, passage: string): { ok: boolean; quote: string } {
+/** Whether the claim's figures all occur in `source` and most of its words do too. */
+function covers(claim: string, source: string): boolean {
   const claimNumbers = numbers(claim);
-  const passageNumbers = new Set(numbers(passage));
-  if (claimNumbers.some((n) => !passageNumbers.has(n))) return { ok: false, quote: '' };
+  const sourceNumbers = new Set(numbers(source));
+  if (claimNumbers.some((n) => !sourceNumbers.has(n))) return false;
   const claimWords = words(claim);
-  const passageWords = words(passage);
+  const sourceWords = words(source);
   let shared = 0;
-  for (const w of claimWords) if (passageWords.has(w)) shared++;
-  // A real majority of the claim must be in the passage; matched figures count as evidence.
+  for (const w of claimWords) if (sourceWords.has(w)) shared++;
+  // A real majority of the claim must be there; matched figures count as evidence.
   const total = claimWords.size + claimNumbers.length;
-  if (total === 0 || (shared + claimNumbers.length) / total < 0.6) return { ok: false, quote: '' };
+  return total > 0 && (shared + claimNumbers.length) / total >= 0.6;
+}
 
-  // The quote must also agree in polarity: "is not covered" is never backed by "is covered".
+/**
+ * The passage sentence sharing the most words and figures with the claim, copied verbatim. It
+ * must also agree in polarity: "is not covered" is never backed by "is covered".
+ */
+function bestQuote(claim: string, passage: string): string {
+  const claimWords = words(claim);
+  const claimNumbers = numbers(claim);
   const negative = NEGATION.test(claim);
   let best = '';
   let bestScore = 0;
@@ -115,7 +126,32 @@ function support(claim: string, passage: string): { ok: boolean; quote: string }
       best = sentence;
     }
   }
-  return best ? { ok: true, quote: best } : { ok: false, quote: '' };
+  return best;
+}
+
+function support(claim: string, passage: string): { ok: boolean; quote: string } {
+  if (!covers(claim, passage)) return { ok: false, quote: '' };
+  const quote = bestQuote(claim, passage);
+  return { ok: quote !== '', quote };
+}
+
+/**
+ * A claim that compares figures from several passages ("2,500 in the old version, 5,000 in the
+ * new one [1][2]") is backed by them together: the passages jointly cover it, and each passage
+ * kept supplies a quoted sentence holding at least one of the claim's figures. Every figure
+ * must sit in some quote. Returns the quote per passage ('' for a passage that adds nothing),
+ * or null when the passages don't back the claim even together.
+ */
+function supportTogether(claim: string, passages: string[]): string[] | null {
+  const claimNumbers = numbers(claim);
+  if (claimNumbers.length < 2 || !covers(claim, passages.join('\n'))) return null;
+  const quotes = passages.map((p) => {
+    const quote = bestQuote(claim, p);
+    const held = numbers(quote);
+    return claimNumbers.some((n) => held.includes(n)) ? quote : '';
+  });
+  const quoted = new Set(quotes.flatMap((q) => numbers(q)));
+  return claimNumbers.every((n) => quoted.has(n)) ? quotes : null;
 }
 
 /** A sentence that asserts something: four or more words and not a lead-in ending in a colon. */
@@ -133,21 +169,36 @@ function isClaim(text: string): boolean {
 export function verifyAnswer(text: string, passages: Passage[]): VerifiedAnswer {
   const citations: CitationDraft[] = [];
   const numberFor = new Map<string, number>();
+  const cite = (passageIndex: number, quote: string): number => {
+    const key = `${passageIndex}\u0000${quote}`;
+    let n = numberFor.get(key);
+    if (n === undefined) {
+      n = citations.length + 1;
+      numberFor.set(key, n);
+      citations.push({ n, passageIndex, citedText: quote });
+    }
+    return n;
+  };
   const blocks: AnswerBlock[] = splitAnswer(text).map((segment) => {
     const kept: number[] = [];
-    for (const marker of segment.markers) {
-      const passage = passages[marker - 1];
-      if (!passage) continue;
-      const { ok, quote } = support(segment.text, passage.content);
+    const cited = segment.markers.filter((m) => passages[m - 1] !== undefined);
+    for (const marker of cited) {
+      const { ok, quote } = support(segment.text, passages[marker - 1]?.content ?? '');
       if (!ok) continue;
-      const key = `${marker - 1}\u0000${quote}`;
-      let n = numberFor.get(key);
-      if (n === undefined) {
-        n = citations.length + 1;
-        numberFor.set(key, n);
-        citations.push({ n, passageIndex: marker - 1, citedText: quote });
-      }
+      const n = cite(marker - 1, quote);
       if (!kept.includes(n)) kept.push(n);
+    }
+    if (kept.length === 0 && cited.length > 1) {
+      const quotes = supportTogether(
+        segment.text,
+        cited.map((m) => passages[m - 1]?.content ?? ''),
+      );
+      quotes?.forEach((quote, i) => {
+        const marker = cited[i];
+        if (!quote || marker === undefined) return;
+        const n = cite(marker - 1, quote);
+        if (!kept.includes(n)) kept.push(n);
+      });
     }
     const claim = isClaim(segment.text) && !isRefusal(segment.text);
     const flag: AnswerBlock['flag'] = !claim

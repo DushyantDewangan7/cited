@@ -1,12 +1,13 @@
-import type {
-  AnswerBlock,
-  ChatDto,
-  CitationDto,
-  MessageDto,
-  MessageStatus,
-  PassageDto,
+import {
+  type AnswerBlock,
+  type ChatDto,
+  type CitationDto,
+  type MessageDto,
+  type MessageStatus,
+  type PassageDto,
+  REDACTED_ANSWER,
 } from '@cited/shared';
-import { asc, desc, eq, inArray } from 'drizzle-orm';
+import { asc, desc, eq, inArray, sql } from 'drizzle-orm';
 import type { ChatTurn } from '../ai/rewrite';
 import {
   chats,
@@ -119,11 +120,31 @@ export async function saveAssistantMessage(
     model: string | null;
     /** Closest passages to show with a refusal; stored as references so deletes take them. */
     passages: Passage[] | null;
+    /** Every passage the model was given; recorded by document so deleting one redacts this. */
+    sources: Passage[];
     citations: CitationInput[];
   },
 ): Promise<MessageDto> {
-  const passageRefs: PassageRef[] | null = input.passages
-    ? input.passages.map((p) => ({ chunkId: p.chunkId, similarity: p.similarity }))
+  let { content, status, blocks, passages, citations: cited } = input;
+  const sourceIds = [...new Set(input.sources.map((p) => p.documentId))];
+  if (input.model && sourceIds.length > 0) {
+    // Holds the source documents against a concurrent delete until this answer is saved, so
+    // the delete redacts it. A document already deleted means the answer quotes something gone.
+    const alive = await tx
+      .select({ id: documents.id })
+      .from(documents)
+      .where(inArray(documents.id, sourceIds))
+      .for('share');
+    if (alive.length < sourceIds.length) {
+      content = REDACTED_ANSWER;
+      status = 'redacted';
+      blocks = null;
+      passages = null;
+      cited = [];
+    }
+  }
+  const passageRefs: PassageRef[] | null = passages
+    ? passages.map((p) => ({ chunkId: p.chunkId, similarity: p.similarity }))
     : null;
   const [row] = await tx
     .insert(messages)
@@ -131,17 +152,18 @@ export async function saveAssistantMessage(
       userId: input.userId,
       chatId: input.chatId,
       role: 'assistant',
-      content: input.content,
-      status: input.status,
-      blocks: input.blocks,
+      content,
+      status,
+      blocks,
       passageRefs,
+      sourceDocumentIds: status === 'redacted' ? [] : sourceIds,
       model: input.model,
     })
     .returning();
   if (!row) throw new Error('message insert returned nothing');
-  if (input.citations.length > 0) {
+  if (cited.length > 0) {
     await tx.insert(citations).values(
-      input.citations.map((c) => ({
+      cited.map((c) => ({
         userId: input.userId,
         messageId: row.id,
         n: c.n,
@@ -161,7 +183,7 @@ export async function saveAssistantMessage(
     content: row.content,
     status: row.status,
     blocks: row.blocks,
-    citations: input.citations.map((c) => ({
+    citations: cited.map((c) => ({
       n: c.n,
       documentId: c.passage.documentId,
       versionId: c.passage.versionId,
@@ -174,7 +196,7 @@ export async function saveAssistantMessage(
       passage: c.passage.content,
       superseded: c.passage.superseded,
     })),
-    passages: input.passages ? input.passages.map(passageDto) : null,
+    passages: passages ? passages.map(passageDto) : null,
     model: row.model,
     createdAt: row.createdAt.toISOString(),
   };
@@ -273,4 +295,25 @@ export async function listMessages(tx: Tx, chatId: string): Promise<MessageDto[]
       createdAt: m.createdAt.toISOString(),
     };
   });
+}
+
+/**
+ * Replaces every answer that quoted or drew on these documents with REDACTED_ANSWER. Run in the
+ * delete's transaction, before the documents go (their citations cascade with them).
+ */
+export async function redactAnswers(tx: Tx, documentIds: string[]): Promise<number> {
+  if (documentIds.length === 0) return 0;
+  const ids = sql`array[${sql.join(
+    documentIds.map((id) => sql`${id}::uuid`),
+    sql`, `,
+  )}]`;
+  const result = await tx.execute(sql`
+    update messages
+    set content = ${REDACTED_ANSWER}, status = 'redacted', blocks = null, passage_refs = null,
+        source_document_ids = '{}'
+    where role = 'assistant' and model is not null and status <> 'redacted'
+      and (source_document_ids && ${ids}
+           or id in (select message_id from citations where document_id = any(${ids})))
+    returning id`);
+  return result.rows.length;
 }

@@ -111,6 +111,7 @@ export const messages = pgTable('messages', {
   status: text('status').$type<MessageStatus>(),
   blocks: jsonb('blocks').$type<AnswerBlock[]>(),
   passageRefs: jsonb('passage_refs').$type<PassageRef[]>(),
+  sourceDocumentIds: uuid('source_document_ids').array().notNull().default([]),
   model: text('model'),
   createdAt: createdAt(),
 });
@@ -126,6 +127,13 @@ export const citations = pgTable('citations', {
   pageStart: integer('page_start'),
   pageEnd: integer('page_end'),
   citedText: text('cited_text').notNull(),
+  createdAt: createdAt(),
+});
+
+export const fileDeletions = pgTable('file_deletions', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  userId: uuid('user_id').notNull(),
+  versionId: uuid('version_id'),
   createdAt: createdAt(),
 });
 

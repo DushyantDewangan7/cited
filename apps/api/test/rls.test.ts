@@ -79,7 +79,7 @@ describe('row-level security', () => {
     ).rejects.toThrow(/invalid user id/);
   });
 
-  it('protects every table that holds user data, except the two that hold no document content', async () => {
+  it('protects every table that holds user data, except those holding ids and no content', async () => {
     const { rows } = await ownerQuery().query<{ relname: string; protected: boolean }>(`
       select c.relname, (c.relrowsecurity and c.relforcerowsecurity) as protected
       from pg_class c
@@ -90,7 +90,11 @@ describe('row-level security', () => {
           where col.table_schema = 'public' and col.table_name = c.relname
             and col.column_name = 'user_id')
       order by c.relname`);
-    expect(rows.filter((r) => !r.protected).map((r) => r.relname)).toEqual(['jobs', 'sessions']);
+    expect(rows.filter((r) => !r.protected).map((r) => r.relname)).toEqual([
+      'file_deletions',
+      'jobs',
+      'sessions',
+    ]);
     expect(rows.filter((r) => r.protected).map((r) => r.relname)).toEqual([
       'chats',
       'chunks',

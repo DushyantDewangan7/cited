@@ -3,6 +3,16 @@ import { AuthForm } from '@/components/auth-form';
 
 export const metadata: Metadata = { title: 'Create your account · Cited' };
 
-export default function SignupPage() {
-  return <AuthForm mode="signup" />;
+export default async function SignupPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ deleted?: string }>;
+}) {
+  const { deleted } = await searchParams;
+  return (
+    <AuthForm
+      mode="signup"
+      notice={deleted ? 'Your account and everything in it has been deleted.' : undefined}
+    />
+  );
 }

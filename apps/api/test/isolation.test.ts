@@ -12,7 +12,15 @@ import { ask, fakeLlm } from './fakes';
 import { makePdf, signedIn } from './fixtures';
 import { makeApp, resetDb, testConfig, testDb } from './helpers';
 
-const RLS_TABLES = ['documents', 'document_versions', 'chunks', 'chats', 'messages', 'citations'];
+const RLS_TABLES = [
+  'documents',
+  'document_versions',
+  'chunks',
+  'chats',
+  'messages',
+  'citations',
+  'page_transcripts',
+];
 
 describe('tenant isolation', () => {
   beforeEach(resetDb);
@@ -50,6 +58,8 @@ describe('tenant isolation', () => {
       .field('documentId', docId)
       .attach('file', await makePdf([['B tries to add a version']]), 'x.pdf');
     expect(newVersion.status).toBe(404);
+    expect((await b.agent.delete(`/documents/${docId}`)).status).toBe(404);
+    expect((await a.agent.get(`/documents/${docId}`)).status).toBe(200);
 
     expect((await get('/chats')).body).toEqual([]);
     expect((await get(`/chats/${aChat}/messages`)).status).toBe(404);

@@ -38,6 +38,9 @@ export function AnswerView({
   if (message.status === 'error') {
     return <p className="text-[0.95rem] text-destructive">{message.content}</p>;
   }
+  if (message.status === 'redacted') {
+    return <p className="text-[0.95rem] text-muted-foreground italic">{message.content}</p>;
+  }
   const byNumber = new Map<number, CitationDto>(message.citations.map((c) => [c.n, c]));
   const flagged = message.blocks?.some((b) => b.flag) ?? false;
   const activeChunk = selected?.kind === 'citation' ? selected.citation : null;

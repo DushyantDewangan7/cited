@@ -1,9 +1,17 @@
-import { LoginBody, SignupBody, type UserDto } from '@cited/shared';
-import { eq } from 'drizzle-orm';
+import {
+  type AccountDeletionDto,
+  DeleteAccountBody,
+  LoginBody,
+  SignupBody,
+  type UserDto,
+} from '@cited/shared';
+import { count, eq } from 'drizzle-orm';
 import { type CookieOptions, type Response, Router } from 'express';
 import { rateLimit } from 'express-rate-limit';
 import type { AppDeps } from '../app';
-import { users } from '../db/schema';
+import { chats, chunks, documents, documentVersions, fileDeletions, users } from '../db/schema';
+import { withUser } from '../db/withUser';
+import { sweepFiles } from '../files/sweeper';
 import { HttpError } from '../http/errors';
 import { parseBody } from '../http/validate';
 import { requireUser, sessionToken } from './middleware';
@@ -81,6 +89,36 @@ export function authRouter(deps: AppDeps): Router {
     if (token) await deleteSession(db, token);
     res.clearCookie(SESSION_COOKIE, cookieBase);
     res.status(204).end();
+  });
+
+  // Deletes the account and everything in it. The password is asked again: a session left open
+  // on a shared computer shouldn't be enough to erase someone's documents.
+  router.delete('/account', limiter, requireUser(db), async (req, res) => {
+    const userId = req.user?.id ?? '';
+    const body = parseBody(DeleteAccountBody, req.body);
+    const [user] = await db.select().from(users).where(eq(users.id, userId)).limit(1);
+    if (!user) throw new HttpError(401, 'unauthenticated');
+    if (!(await verifyPassword(user.passwordHash, body.password))) {
+      throw new HttpError(400, 'wrong_password', "That password isn't right.");
+    }
+    const removed: AccountDeletionDto = await withUser(db, userId, async (tx) => {
+      const tally = async (
+        table: typeof documents | typeof documentVersions | typeof chunks | typeof chats,
+      ) => (await tx.select({ n: count() }).from(table))[0]?.n ?? 0;
+      const summary = {
+        documents: await tally(documents),
+        versions: await tally(documentVersions),
+        passages: await tally(chunks),
+        chats: await tally(chats),
+      };
+      await tx.insert(fileDeletions).values({ userId, versionId: null });
+      // Everything the user owns references the user row and goes with it, sessions included.
+      await tx.delete(users).where(eq(users.id, userId));
+      return summary;
+    });
+    await sweepFiles(db, deps.store, { userId });
+    res.clearCookie(SESSION_COOKIE, cookieBase);
+    res.json(removed);
   });
 
   router.get('/me', requireUser(db), async (req, res) => {

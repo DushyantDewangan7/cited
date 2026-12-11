@@ -22,12 +22,15 @@ export function ChatPanel({
   onClearScope,
   selected,
   onSelect,
+  reloadKey,
 }: {
   docs: DocumentDto[] | null;
   scopeDocId: string | null;
   onClearScope: () => void;
   selected: Selected | null;
   onSelect: (s: Selected) => void;
+  /** Changes when something outside (a delete) may have changed saved answers. */
+  reloadKey: number;
 }) {
   const [chats, setChats] = useState<ChatDto[] | null>(null);
   const [chatId, setChatId] = useState<string | null>(null);
@@ -55,6 +58,7 @@ export function ChatPanel({
       .catch(() => setChats([]));
   }, [loadChats]);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: reloadKey asks for a fresh copy
   useEffect(() => {
     if (!chatId) {
       setMessages([]);
@@ -63,7 +67,7 @@ export function ChatPanel({
     api<MessageDto[]>(`/chats/${chatId}/messages`)
       .then(setMessages)
       .catch(() => setMessages([]));
-  }, [chatId]);
+  }, [chatId, reloadKey]);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: scroll whenever content grows
   useEffect(() => {

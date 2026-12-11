@@ -18,6 +18,7 @@ function passage(content: string, extra: Partial<Passage> = {}): Passage {
     content,
     similarity: 0.8,
     rrf: 0.03,
+    superseded: false,
     ...extra,
   };
 }
@@ -27,6 +28,35 @@ const POLICY = passage(
 );
 
 describe('verifyAnswer', () => {
+  it('backs a comparison with the passages it cites together, quoting each one', () => {
+    const older = passage('Section 4 Flood. The flood deductible is 2,500 per claim.', {
+      versionNo: 1,
+      superseded: true,
+    });
+    const newer = passage('Section 4 Flood. The flood deductible is 5,000 per claim.', {
+      versionNo: 2,
+    });
+    const result = verifyAnswer(
+      'According to the older version of the document, the flood deductible was 2,500 per claim, whereas the newer version states it is 5,000 per claim [1][2].',
+      [older, newer],
+    );
+    expect(result.blocks[0]).toMatchObject({ citations: [1, 2], flag: null });
+    expect(result.citations).toEqual([
+      { n: 1, passageIndex: 0, citedText: 'The flood deductible is 2,500 per claim.' },
+      { n: 2, passageIndex: 1, citedText: 'The flood deductible is 5,000 per claim.' },
+    ]);
+  });
+
+  it('still flags a comparison with a figure none of its passages contain', () => {
+    const older = passage('The flood deductible is 2,500 per claim.');
+    const newer = passage('The flood deductible is 5,000 per claim.');
+    const result = verifyAnswer('The flood deductible went from 2,500 to 7,000 per claim [1][2].', [
+      older,
+      newer,
+    ]);
+    expect(result.blocks[0]).toMatchObject({ citations: [], flag: 'unsupported' });
+  });
+
   it('keeps a citation the passage supports and quotes the supporting sentence verbatim', () => {
     const result = verifyAnswer('The flood deductible is 2,500 per claim [1].', [POLICY]);
     expect(result.citations).toEqual([

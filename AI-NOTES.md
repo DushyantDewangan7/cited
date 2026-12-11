@@ -93,3 +93,18 @@ Generated test report: a prose page and a segment-results table drawn as positio
   intermittent error; GLM-5 answered in about 2 s. The fallback chain handled every case.
 - **Tables:** this table extracted cleanly as text rows, so the parse report says 0 tables
   (they aren't markdown tables yet). Merged cells, multi-line cells and scans need M5.
+
+## 2026-12-11: M5-M6, versions and delete, checked live
+
+- **Comparisons across versions were flagged as unbacked.** The AI's verifier checked each cited
+  passage on its own: a passage had to hold every number in the sentence. With "Include older
+  versions" on, GLM answered "the flood deductible was 2,500 per claim [in the older version],
+  whereas the newer version states it is 5,000 per claim" and cited both versions. Each passage
+  held only one of the two figures, so the correct answer was underlined as unverified. Worse,
+  the AI had just told the model to say when a fact comes from an older version, and the
+  verifier counted those attribution words ("according", "version", "whereas") against the
+  claim. The unit tests passed because every test sentence cited one passage. A browser check of
+  the new version flow caught it. Now a sentence with two or more figures can be backed by its
+  cited passages together, if each kept passage supplies a quoted sentence holding one of the
+  figures and no figure is missing from all of them; attribution words no longer count. A test
+  with a figure that no cited passage contains still flags the sentence.

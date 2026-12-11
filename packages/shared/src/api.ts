@@ -25,6 +25,19 @@ export type LoginBody = z.infer<typeof LoginBody>;
 
 export type UserDto = { id: string; email: string; createdAt: string };
 
+export const DeleteAccountBody = z.object({
+  password: z.string().min(1, 'Enter your password.').max(200),
+});
+export type DeleteAccountBody = z.infer<typeof DeleteAccountBody>;
+
+/** What deleting an account removed. */
+export type AccountDeletionDto = {
+  documents: number;
+  versions: number;
+  passages: number;
+  chats: number;
+};
+
 // ---------- Documents ----------
 
 export type VersionStatus =
@@ -81,7 +94,20 @@ export type DocumentDto = {
 
 export type UploadResultDto = { document: DocumentDto; version: DocumentVersionDto };
 
+/** What deleting a document removed: the proof shown after a delete. */
+export type DeletionReceiptDto = {
+  title: string;
+  versions: number;
+  passages: number;
+  files: number;
+  /** Answers that quoted or drew on the document, now replaced by REDACTED_ANSWER. */
+  answersRedacted: number;
+};
+
 // ---------- Chat ----------
+
+/** What an answer reads once a document it drew on has been deleted. */
+export const REDACTED_ANSWER = 'This answer drew on a document that has since been deleted.';
 
 /** The exact sentence every refusal starts with, whether the gate or the model refused. */
 export const REFUSAL_SENTENCE = "I couldn't find this in your documents.";

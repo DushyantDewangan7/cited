@@ -1,13 +1,14 @@
 'use client';
 
 import { type DocumentDto, type DocumentVersionDto, ingestErrorMessage } from '@cited/shared';
-import { FileText, History, LoaderCircle, MoreHorizontal, Upload } from 'lucide-react';
+import { FileText, History, LoaderCircle, MoreHorizontal, Trash2, Upload } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { api } from '@/lib/api';
@@ -92,12 +93,14 @@ export function DocumentRow({
   onSelect,
   onRetry,
   onNewVersion,
+  onDelete,
 }: {
   doc: DocumentDto;
   selected: boolean;
   onSelect: () => void;
   onRetry: () => void;
   onNewVersion: () => void;
+  onDelete: () => void;
 }) {
   const [showHistory, setShowHistory] = useState(false);
   const latest = doc.latestVersion;
@@ -189,6 +192,11 @@ export function DocumentRow({
             <DropdownMenuItem onClick={() => setShowHistory((s) => !s)}>
               <History />
               {showHistory ? 'Hide version history' : 'Version history'}
+            </DropdownMenuItem>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem variant="destructive" onClick={onDelete}>
+              <Trash2 />
+              Delete…
             </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>

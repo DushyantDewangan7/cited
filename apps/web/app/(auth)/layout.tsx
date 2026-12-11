@@ -7,7 +7,8 @@ export default function AuthLayout({ children }: { children: React.ReactNode }) 
           <div className="w-full max-w-sm py-12">{children}</div>
         </div>
         <p className="max-w-sm text-sm text-muted-foreground">
-          Your documents are visible only to your account.
+          Your documents are visible only to your account. You can delete any of them, or the whole
+          account, at any time.
         </p>
       </div>
 

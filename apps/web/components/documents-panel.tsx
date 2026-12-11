@@ -1,7 +1,7 @@
 'use client';
 
-import { type DocumentDto, sameDocumentName } from '@cited/shared';
-import { Upload } from 'lucide-react';
+import { type DeletionReceiptDto, type DocumentDto, sameDocumentName } from '@cited/shared';
+import { Upload, X } from 'lucide-react';
 import { useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { DocumentRow } from '@/components/document-row';
@@ -20,6 +20,8 @@ import { ACCEPTED, checkFile, MAX_UPLOAD_MB, uploadFile } from '@/lib/documents'
 import { cn } from '@/lib/utils';
 
 type Uploading = { name: string; percent: number };
+
+const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 type VersionChoice = 'version' | 'separate' | 'cancel';
 type VersionPrompt = { file: string; doc: DocumentDto; answer: (c: VersionChoice) => void };
 
@@ -29,12 +31,15 @@ export function DocumentsPanel({
   refresh,
   selectedId,
   onSelect,
+  onDeleted,
 }: {
   docs: DocumentDto[] | null;
   loadError: boolean;
   refresh: () => Promise<void>;
   selectedId: string | null;
   onSelect: (id: string | null) => void;
+  /** Called after a delete, so answers that quoted the document can be reloaded redacted. */
+  onDeleted: (documentId: string) => void;
 }) {
   const input = useRef<HTMLInputElement>(null);
   const versionInput = useRef<HTMLInputElement>(null);
@@ -42,6 +47,27 @@ export function DocumentsPanel({
   const [prompt, setPrompt] = useState<VersionPrompt | null>(null);
   const [uploading, setUploading] = useState<Uploading | null>(null);
   const [dragging, setDragging] = useState(false);
+  const [toDelete, setToDelete] = useState<DocumentDto | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const [receipt, setReceipt] = useState<DeletionReceiptDto | null>(null);
+
+  async function confirmDelete() {
+    if (!toDelete) return;
+    setDeleting(true);
+    try {
+      const done = await api<DeletionReceiptDto>(`/documents/${toDelete.id}`, {
+        method: 'DELETE',
+      });
+      setReceipt(done);
+      onDeleted(toDelete.id);
+      setToDelete(null);
+      await refresh();
+    } catch {
+      toast.error(`${toDelete.title} wasn't deleted. Try again.`);
+    } finally {
+      setDeleting(false);
+    }
+  }
 
   /** Asks whether a file named like an existing document is a new version of it. */
   function askVersion(file: string, doc: DocumentDto): Promise<VersionChoice> {
@@ -181,6 +207,29 @@ export function DocumentsPanel({
         </div>
       )}
 
+      {receipt && (
+        <div
+          role="status"
+          className="mx-4 mb-2 flex items-start gap-2 rounded-lg bg-muted px-3 py-2"
+        >
+          <p className="min-w-0 flex-1 text-[0.8rem]">
+            <span className="font-medium">Deleted {receipt.title}</span>:{' '}
+            {plural(receipt.versions, 'version')}, {plural(receipt.passages, 'passage')} and{' '}
+            {plural(receipt.files, 'file')}.
+            {receipt.answersRedacted > 0 &&
+              ` ${plural(receipt.answersRedacted, 'answer')} that drew on it now say it was deleted.`}
+          </p>
+          <Button
+            variant="ghost"
+            size="icon-xs"
+            aria-label="Dismiss"
+            onClick={() => setReceipt(null)}
+          >
+            <X />
+          </Button>
+        </div>
+      )}
+
       <div className="min-h-0 flex-1 overflow-y-auto px-1 pb-3">
         {loadError && (
           <p className="px-3 py-2 text-sm text-destructive">
@@ -220,6 +269,7 @@ export function DocumentsPanel({
                   setVersionOf(doc);
                   versionInput.current?.click();
                 }}
+                onDelete={() => setToDelete(doc)}
               />
             ))}
           </ul>
@@ -247,6 +297,29 @@ export function DocumentsPanel({
               Keep both
             </Button>
             <Button onClick={() => prompt?.answer('version')}>Upload as new version</Button>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      <AlertDialog
+        open={toDelete !== null}
+        onOpenChange={(open) => {
+          if (!open && !deleting) setToDelete(null);
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Delete {toDelete?.title}?</AlertDialogTitle>
+            <AlertDialogDescription>
+              This removes every version of it, with its passages and files. Answers that quoted it
+              will say it was deleted. It can't be undone.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={deleting}>Cancel</AlertDialogCancel>
+            <Button variant="destructive" onClick={() => void confirmDelete()} disabled={deleting}>
+              {deleting ? 'Deleting…' : 'Delete'}
+            </Button>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>

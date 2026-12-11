@@ -93,6 +93,7 @@ export function chatRouter(deps: AppDeps): Router {
           blocks: [{ text: REFUSAL_SENTENCE, citations: [], flag: null }],
           model: null,
           passages: closest,
+          sources: closest,
           citations: [],
         });
         sse.send({ type: 'refusal', passages: closest.map(passageDto) });
@@ -119,6 +120,7 @@ export function chatRouter(deps: AppDeps): Router {
         blocks: verified.blocks,
         model,
         passages: verified.refused ? closest : null,
+        sources: passages,
         citations: verified.citations.flatMap((c) => {
           const passage = passages[c.passageIndex];
           return passage ? [{ n: c.n, passage, citedText: c.citedText }] : [];
@@ -138,6 +140,7 @@ export function chatRouter(deps: AppDeps): Router {
         blocks: null,
         model: null,
         passages: null,
+        sources: [],
         citations: [],
       }).catch(() => null);
       if (message) sse.send({ type: 'done', message });

@@ -36,7 +36,7 @@ const MESSAGES: Record<string, string> = {
   api_unreachable: "Cited can't reach its server right now. Try again in a moment.",
 };
 
-export function AuthForm({ mode }: { mode: 'login' | 'signup' }) {
+export function AuthForm({ mode, notice }: { mode: 'login' | 'signup'; notice?: string }) {
   const copy = COPY[mode];
   const router = useRouter();
   const [fields, setFields] = useState<Record<string, string>>({});
@@ -68,6 +68,11 @@ export function AuthForm({ mode }: { mode: 'login' | 'signup' }) {
 
   return (
     <form onSubmit={onSubmit} noValidate className="flex flex-col gap-5">
+      {notice && (
+        <p role="status" className="rounded-lg bg-muted px-3 py-2 text-sm">
+          {notice}
+        </p>
+      )}
       <h1 className="text-[1.75rem] font-semibold leading-tight tracking-[-0.015em]">
         {copy.title}
       </h1>

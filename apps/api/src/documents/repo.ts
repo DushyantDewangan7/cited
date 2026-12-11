@@ -1,6 +1,7 @@
-import type { DocumentDto, DocumentVersionDto } from '@cited/shared';
-import { and, desc, eq, inArray, sql } from 'drizzle-orm';
-import { documents, documentVersions, jobs } from '../db/schema';
+import type { DeletionReceiptDto, DocumentDto, DocumentVersionDto } from '@cited/shared';
+import { and, count, desc, eq, inArray, sql } from 'drizzle-orm';
+import { redactAnswers } from '../chat/repo';
+import { chunks, documents, documentVersions, fileDeletions, jobs } from '../db/schema';
 import type { Tx } from '../db/withUser';
 
 // Every function here runs inside withUser(): row-level security limits it to the caller's rows.
@@ -152,4 +153,34 @@ export async function requeueVersion(tx: Tx, versionId: string): Promise<void> {
       lockedBy: null,
     })
     .where(eq(jobs.versionId, versionId));
+}
+
+/**
+ * Deletes a document and everything made from it in one transaction: versions, passages and
+ * their vectors, cached transcripts, overviews and jobs go by cascade; answers that drew on it
+ * are redacted first. Its files are queued for removal (see sweepFiles). Null if not found.
+ */
+export async function deleteDocument(tx: Tx, id: string): Promise<DeletionReceiptDto | null> {
+  // The lock makes an answer being saved from this document finish first, so it gets redacted.
+  const [doc] = await tx.select().from(documents).where(eq(documents.id, id)).for('update');
+  if (!doc) return null;
+  const versions = await tx
+    .select({ id: documentVersions.id })
+    .from(documentVersions)
+    .where(eq(documentVersions.documentId, id));
+  const [passages] = await tx.select({ n: count() }).from(chunks).where(eq(chunks.documentId, id));
+  const answersRedacted = await redactAnswers(tx, [id]);
+  if (versions.length > 0) {
+    await tx
+      .insert(fileDeletions)
+      .values(versions.map((v) => ({ userId: doc.userId, versionId: v.id })));
+  }
+  await tx.delete(documents).where(eq(documents.id, id));
+  return {
+    title: doc.title,
+    versions: versions.length,
+    passages: passages?.n ?? 0,
+    files: versions.length,
+    answersRedacted,
+  };
 }

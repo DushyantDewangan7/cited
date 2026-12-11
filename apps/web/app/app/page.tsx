@@ -4,6 +4,7 @@ import type { UserDto } from '@cited/shared';
 import { useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import { ChatPanel } from '@/components/chat-panel';
+import { DeleteAccount } from '@/components/delete-account';
 import { DocumentsPanel } from '@/components/documents-panel';
 import { SourcePanel } from '@/components/source-panel';
 import { Button } from '@/components/ui/button';
@@ -17,6 +18,16 @@ export default function Workspace() {
   const { docs, loadError, refresh } = useDocuments();
   const [scopeDocId, setScopeDocId] = useState<string | null>(null);
   const [selected, setSelected] = useState<Selected | null>(null);
+  const [reloadKey, setReloadKey] = useState(0);
+
+  function onDeleted(documentId: string) {
+    if (scopeDocId === documentId) setScopeDocId(null);
+    setSelected((s) => {
+      const shown = s?.kind === 'citation' ? s.citation.documentId : s?.passage.documentId;
+      return shown === documentId ? null : s;
+    });
+    setReloadKey((k) => k + 1);
+  }
 
   useEffect(() => {
     api<UserDto>('/auth/me')
@@ -45,6 +56,7 @@ export default function Workspace() {
         <p className="text-lg font-semibold tracking-[-0.01em]">Cited</p>
         <div className="flex items-center gap-3 text-sm">
           <span className="hidden text-muted-foreground sm:inline">{user.email}</span>
+          <DeleteAccount />
           <Button variant="outline" size="sm" onClick={signOut}>
             Sign out
           </Button>
@@ -57,6 +69,7 @@ export default function Workspace() {
           refresh={refresh}
           selectedId={scopeDocId}
           onSelect={setScopeDocId}
+          onDeleted={onDeleted}
         />
         <ChatPanel
           docs={docs}
@@ -64,6 +77,7 @@ export default function Workspace() {
           onClearScope={() => setScopeDocId(null)}
           selected={selected}
           onSelect={setSelected}
+          reloadKey={reloadKey}
         />
         <SourcePanel selected={selected} onClose={() => setSelected(null)} />
       </main>
