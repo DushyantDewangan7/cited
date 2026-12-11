@@ -1,3 +1,4 @@
+import { REFUSAL_SENTENCE } from '@cited/shared';
 import { describe, expect, it } from 'vitest';
 import type { Passage } from '../src/chat/retrieve';
 import { verifyAnswer } from '../src/chat/verify';
@@ -219,14 +220,17 @@ describe('verifyAnswer', () => {
     expect(result.blocks.map((b) => b.flag)).toEqual([null, null]);
   });
 
-  it('recognises a refusal and still verifies what follows it', () => {
+  it('keeps only the refusal sentence: the closest passages show what the documents hold', () => {
     const result = verifyAnswer(
-      "I couldn't find this in your documents. Flood cover applies to the main building [1].",
+      "I couldn't find this in your documents. The passages only give the flood deductible, 2,500 per claim [1].",
       [POLICY],
     );
-    expect(result.refused).toBe(true);
-    expect(result.blocks.map((b) => b.flag)).toEqual([null, null]);
-    expect(result.citations).toHaveLength(1);
+    expect(result).toEqual({
+      content: REFUSAL_SENTENCE,
+      blocks: [{ text: REFUSAL_SENTENCE, citations: [], flag: null }],
+      citations: [],
+      refused: true,
+    });
   });
 
   it('numbers a repeated quote once', () => {
@@ -630,5 +634,289 @@ describe('verifyAnswer: markers inside a sentence', () => {
       [OLDER, CURRENT],
     );
     expect(result.blocks[0]).toMatchObject({ citations: [], flag: 'unsupported' });
+  });
+});
+
+// Tables as the two eval documents print them: notes read from the PDF's text layer, where a year
+// header sits over a unit line and a blank line, and statements transcribed into pipe tables.
+const NOTES = passage(
+  [
+    'Note 29. Non-current liabilities - employee benefits',
+    '',
+    '2024 2023',
+    'CU CU',
+    '',
+    'Employee benefits 1,115,466 1,086,109',
+    '',
+    'Note 31. Equity - issued capital',
+    '',
+    '2024 2023 2024 2023',
+    'Shares Shares CU CU',
+    '',
+    'Ordinary shares - fully paid 14,790,386 14,679,962 18,295,416 18,267,810',
+    '',
+    'Movements in ordinary share capital',
+    '',
+    'Details Date Shares Issue price CU',
+    '',
+    'Balance 1 January 2024 14,679,962 18,267,810',
+    'Issue of shares [date] 100,000 CU0.25 25,000',
+    '',
+    'Balance 31 December 2024 14,790,386 18,295,416',
+  ].join('\n'),
+);
+
+const PROFIT_OR_LOSS = passage(
+  [
+    'Statement of profit or loss and other comprehensive income',
+    'For the year ended 31 December 2024',
+    '',
+    '| | Note | 2024 | 2023 |',
+    '| --- | --- | --- | --- |',
+    '| Revenue | 3 | 46,651,046 | 43,513,890 |',
+    '| Other income | 4 | 1,174,710 | 1,014,436 |',
+  ].join('\n'),
+);
+
+describe('verifyAnswer: a table row read with its header and title', () => {
+  it('reads the year header across the unit line and the blank line before the rows', () => {
+    const right = verifyAnswer('Non-current employee benefits were 1,115,466 CU in 2024 [1].', [
+      NOTES,
+    ]);
+    expect(right.blocks[0]).toMatchObject({ citations: [1], flag: null });
+    expect(right.citations[0]?.citedText).toBe('Employee benefits 1,115,466 1,086,109');
+    const swapped = verifyAnswer('Non-current employee benefits were 1,086,109 CU in 2024 [1].', [
+      NOTES,
+    ]);
+    expect(swapped.blocks[0]).toMatchObject({ citations: [], flag: 'unsupported' });
+  });
+
+  it.each([
+    'The company had issued 14,790,386 ordinary shares by 31 December 2024 [1].',
+    'By the end of 2024, the company had issued 14,790,386 ordinary shares [1].',
+  ])('backs "%s" with a row of the share tables', (answer) => {
+    expect(verifyAnswer(answer, [NOTES]).blocks[0]).toMatchObject({ citations: [1], flag: null });
+  });
+
+  it('does not carry a header past a title into the next table', () => {
+    const result = verifyAnswer('The company issued 100,000 shares in 2023 [1].', [NOTES]);
+    expect(result.blocks[0]).toMatchObject({ citations: [], flag: 'unsupported' });
+  });
+
+  it('reads a row with the lead-in sentence that introduces its table', () => {
+    const pay = passage(
+      [
+        '## Note 35. Key management personnel disclosures',
+        '',
+        '### Compensation',
+        '',
+        'The aggregate compensation made to directors and other members of key management personnel of the company is set out below:',
+        '',
+        '| | 2024<br>CU | 2023<br>CU |',
+        '| --- | --- | --- |',
+        '| Aggregate compensation | 1,757,032 | 1,642,995 |',
+      ].join('\n'),
+    );
+    const claim = (figure: string) =>
+      `The aggregate compensation made to directors and other members of key management personnel was ${figure} CU in 2024 [1].`;
+    const right = verifyAnswer(claim('1,757,032'), [pay]);
+    expect(right.blocks[0]).toMatchObject({ citations: [1], flag: null });
+    expect(right.citations[0]?.citedText).toBe(
+      '| Aggregate compensation | 1,757,032 | 1,642,995 |',
+    );
+    expect(verifyAnswer(claim('1,642,995'), [pay]).blocks[0]?.flag).toBe('unsupported');
+  });
+
+  it('reads the note title as part of its table', () => {
+    const inventories = passage(
+      [
+        'Note 10. Current assets - inventories',
+        '',
+        '| | 2024<br>CU | 2023<br>CU |',
+        '| --- | --- | --- |',
+        '| Raw materials | 2,370,010 | 2,054,218 |',
+        '| Finished goods | 1,647,208 | 1,935,371 |',
+      ].join('\n'),
+    );
+    const result = verifyAnswer(
+      'The finished goods inventory was worth 1,935,371 at the end of 2023 [1].',
+      [inventories],
+    );
+    expect(result.blocks[0]).toMatchObject({ citations: [1], flag: null });
+  });
+
+  it('ignores words that frame a figure, like "the company\'s total"', () => {
+    const result = verifyAnswer("The company's total revenue in 2024 was 46,651,046 [1].", [
+      PROFIT_OR_LOSS,
+    ]);
+    expect(result.blocks[0]).toMatchObject({ citations: [1], flag: null });
+  });
+
+  it.each([
+    "The company's profit in 2024 was 46,651,046 [1].",
+    'Other income in 2024 was 46,651,046 [1].',
+  ])('flags "%s": the figure is on a row about something else', (answer) => {
+    const result = verifyAnswer(answer, [PROFIT_OR_LOSS]);
+    expect(result.blocks[0]).toMatchObject({ citations: [], flag: 'unsupported' });
+  });
+
+  it('flags total assets read off the total current assets row', () => {
+    const position = passage(
+      '| | 2024 | 2023 |\n| --- | --- | --- |\n| Total current assets | 12,000 | 11,000 |',
+    );
+    const result = verifyAnswer('Total assets were 12,000 in 2024 [1].', [position]);
+    expect(result.blocks[0]).toMatchObject({ citations: [], flag: 'unsupported' });
+  });
+
+  it('pairs a dividend with its column, not with the day of a date', () => {
+    const dividends = passage(
+      [
+        'Note 34. Equity - dividends',
+        '',
+        'Dividends paid during the financial year were as follows:',
+        '',
+        '| | 2024<br>CU | 2023<br>CU |',
+        '| --- | --- | --- |',
+        '| Final dividend for the year ended 31 December 2023 (2023: 31 December 2022) | 2,939,012 | 1,761,678 |',
+        '',
+        'On [date] the directors declared a final dividend for the year ended 31 December 2024 to be paid on [date], a total estimated distribution of CU2,497,000 based on the number of ordinary shares on issue as at [date].',
+      ].join('\n'),
+    );
+    const result = verifyAnswer(
+      'The company paid 2,939,012 in dividends during the financial year ended 31 December 2024 [1].',
+      [dividends],
+    );
+    expect(result.blocks[0]).toMatchObject({ citations: [1], flag: null });
+  });
+
+  it('reads a one-row table as being about what its lead-in says', () => {
+    const dividends = passage(
+      [
+        '## Note 34. Equity - dividends',
+        '',
+        'Dividends paid during the financial year were as follows:',
+        '',
+        '| | 2024<br>CU | 2023<br>CU |',
+        '| --- | --- | --- |',
+        '| Final dividend for the year ended 31 December 2023 (2023: 31 December 2022) | 2,939,012 | 1,761,678 |',
+      ].join('\n'),
+    );
+    const result = verifyAnswer('The company paid 2,939,012 in dividends during 2024 [1].', [
+      dividends,
+    ]);
+    expect(result.blocks[0]).toMatchObject({ citations: [1], flag: null });
+  });
+
+  it('flags an opening balance given as the closing one', () => {
+    const cash = passage(
+      [
+        '| | Note | 2024 | 2023 |',
+        '| --- | --- | --- | --- |',
+        '| Cash and cash equivalents at the beginning of the financial year | | 503,918 | 513,260 |',
+        '| Cash and cash equivalents at the end of the financial year | 8 | 2,892,679 | 503,918 |',
+      ].join('\n'),
+    );
+    const wrong = verifyAnswer(
+      'Cash and cash equivalents at the end of the financial year 2024 were 503,918 [1].',
+      [cash],
+    );
+    expect(wrong.blocks[0]).toMatchObject({ citations: [], flag: 'unsupported' });
+    const right = verifyAnswer(
+      'Cash and cash equivalents at the end of the financial year 2024 were 2,892,679 [1].',
+      [cash],
+    );
+    expect(right.blocks[0]).toMatchObject({ citations: [1], flag: null });
+  });
+
+  it('backs a list of figures row by row', () => {
+    const cash = passage(
+      [
+        'Note 8. Current assets - cash and cash equivalents',
+        '',
+        '| | 2024<br>CU | 2023<br>CU |',
+        '| --- | --- | --- |',
+        '| Cash on hand | 12,643 | 10,983 |',
+        '| Cash at bank | 1,689,499 | 579,671 |',
+        '| Cash on deposit | 1,190,537 | 40,810 |',
+      ].join('\n'),
+    );
+    const result = verifyAnswer(
+      'This total consisted of cash on hand of 12,643, cash at bank of 1,689,499, and cash on deposit of 1,190,537 [1].',
+      [cash],
+    );
+    expect(result.blocks[0]).toMatchObject({ citations: [1, 2, 3], flag: null });
+  });
+
+  it('does not split a sentence at commas to back its parts from different sentences', () => {
+    const result = verifyAnswer(
+      'The flood deductible, for policies issued in 2024, is 5,000 per claim [1].',
+      [
+        passage(
+          'The flood deductible is 5,000 per claim. Policies issued in 2024 carry new terms.',
+        ),
+      ],
+    );
+    expect(result.blocks[0]).toMatchObject({ citations: [], flag: 'unsupported' });
+  });
+});
+
+describe('verifyAnswer: sentences that only seem to disagree', () => {
+  it('does not read a section heading as a contradiction', () => {
+    const deductible = passage(
+      [
+        'SECTION I — PROPERTY CONDITIONS',
+        '',
+        '1. Deductible. In case of loss under Section I — Property Coverages of this policy, we cover only that part of the loss over the applicable deductible stated in your Policy Declarations. The deductible does not apply to Coverage D — Additional Living Expense And Loss Of Rent or Fire Department Service Charge.',
+      ].join('\n'),
+    );
+    const result = verifyAnswer(
+      'According to the Deductible condition in Section I, the deductible does not apply to Coverage D — Additional Living Expense And Loss Of Rent or Fire Department Service Charge [1].',
+      [deductible],
+    );
+    expect(result.blocks[0]).toMatchObject({ citations: [1], flag: null });
+  });
+
+  it('does not read a sentence about the policy in general as a contradiction', () => {
+    const cancellation = passage(
+      'Cancellation. You may cancel this policy at any time by returning it to us or by notifying us in writing of the date cancellation is to take effect. We may cancel this policy only for the reasons stated below by notifying you in writing of the date cancellation takes effect. This cancellation notice may be delivered to you, or mailed to you at your mailing address shown in your Policy Declarations. (1) When you have not paid the premium we may cancel at any time by notifying you at least 10 days before the date cancellation takes effect. (2) When this policy has been in effect for less than 60 days and is not a renewal with us, we may cancel for any reason by notifying you at least 10 days before the date cancellation takes effect.',
+    );
+    const result = verifyAnswer(
+      'Safeco may cancel the policy at any time for non-payment of premium by notifying you at least 10 days before the date cancellation takes effect [1].',
+      [cancellation],
+    );
+    expect(result.blocks[0]).toMatchObject({ citations: [1], flag: null });
+  });
+
+  const SUIT = passage(
+    'Suit Against Us. No action shall be brought against us unless there has been compliance with the policy provisions and the action is started within one year after the inception of the loss or damage.',
+  );
+
+  it('reads "no action unless started within one year" as a duty to start within one year', () => {
+    const result = verifyAnswer(
+      'You must start the action within one year after the inception of the loss or damage [1].',
+      [SUIT],
+    );
+    expect(result.blocks[0]).toMatchObject({ citations: [1], flag: null });
+  });
+
+  it.each([
+    'You must start the action within two years after the inception of the loss or damage [1].',
+    'You must start the action within one month after the inception of the loss or damage [1].',
+  ])('flags a period the passage does not give: "%s"', (answer) => {
+    expect(verifyAnswer(answer, [SUIT]).blocks[0]).toMatchObject({
+      citations: [],
+      flag: 'unsupported',
+    });
+  });
+
+  it('reads a period written in words like the same period in figures', () => {
+    const vacancy = passage(
+      'Vandalism and malicious mischief are not covered if the dwelling has been vacant for more than 60 consecutive days immediately before the loss.',
+    );
+    const result = verifyAnswer(
+      'Vandalism and malicious mischief are not covered if the dwelling has been vacant for more than sixty consecutive days immediately before the loss [1].',
+      [vacancy],
+    );
+    expect(result.blocks[0]).toMatchObject({ citations: [1], flag: null });
   });
 });

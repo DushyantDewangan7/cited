@@ -106,6 +106,9 @@ describe('asking questions', () => {
     const message = done(events);
     expect(message?.status).toBe('refused');
     expect(message?.passages?.length).toBeGreaterThan(0);
+    // What the model added after refusing isn't shown: the closest passages are.
+    expect(message?.content).toBe(REFUSAL_SENTENCE);
+    expect(message?.citations).toEqual([]);
   });
 
   it('flags a sentence whose number the cited passage does not contain', async () => {

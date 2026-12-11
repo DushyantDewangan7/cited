@@ -2,6 +2,7 @@ import {
   type AnswerBlock,
   type AnswerSegment,
   isRefusal,
+  REFUSAL_SENTENCE,
   splitAnswer,
   stripMarkers,
 } from '@cited/shared';
@@ -27,17 +28,26 @@ const STOP_WORDS = new Set(
     // Attribution: how an answer says where a fact comes from, not the fact itself.
     'according document documents version versions older newer earlier later previous ' +
     'previously current currently latest now states stated says said whereas while passage ' +
-    'formerly originally presently'
+    'formerly originally presently ' +
+    // Where in the document a fact sits ("in Section I"), not the fact.
+    'section sections clause clauses paragraph paragraphs page pages article articles chapter ' +
+    'chapters appendix ' +
+    // How an answer frames a figure ("the company's total revenue was worth"): words a table row
+    // never repeats. "End" is checked against "beginning" as a direction instead.
+    'company companies total totals totalled totaled totalling totaling worth amount amounts ' +
+    'amounted value valued balance balances consist consists consisted comprise comprises ' +
+    'comprised comprising reported recorded end'
   ).split(' '),
 );
 
 /**
  * Content words, folded to their first five letters so "covers" matches "covered". Hyphens split
- * words, so "non-refundable" holds "refundable".
+ * words, so "non-refundable" holds "refundable"; a possessive is the word itself.
  */
 function words(text: string): Set<string> {
   const out = new Set<string>();
-  for (const w of text.toLowerCase().match(/[\p{L}][\p{L}\p{N}']*/gu) ?? []) {
+  for (const raw of text.toLowerCase().match(/[\p{L}][\p{L}\p{N}']*/gu) ?? []) {
+    const w = raw.replace(/'s?$/, '');
     if (!STOP_WORDS.has(w) && w.length > 1) out.add(w.slice(0, 5));
   }
   return out;
@@ -53,20 +63,81 @@ function numbers(text: string): string[] {
 const MONTHS =
   'January February March April May June July August September October November December';
 
-/** Month names, capitalised as in dates, as their first three letters ("Sept" too). */
-const MONTH = new RegExp(
-  String.raw`\b(?:${MONTHS.split(' ')
-    .map((m) => `${m.slice(0, 3)}(?:${m.slice(3)})?`)
-    .join('|')}|Sept)\b`,
+/** A month name, capitalised as in dates, or its first three letters ("Sept" too). */
+const MONTH_NAME = `(?:${MONTHS.split(' ')
+  .map((m) => `${m.slice(0, 3)}(?:${m.slice(3)})?`)
+  .join('|')}|Sept)`;
+const MONTH = new RegExp(String.raw`\b${MONTH_NAME}\b`, 'g');
+
+/** A date: "31 December 2024", "1 May", "December 31, 2024". */
+const DATE = new RegExp(
+  String.raw`\b\d{1,2}(?:st|nd|rd|th)?\s+(?:of\s+)?${MONTH_NAME}\b(?:,?\s+\d{4}\b)?|` +
+    String.raw`\b${MONTH_NAME}\s+\d{1,2}(?:st|nd|rd|th)?\b(?:,?\s+\d{4}\b)?`,
   'g',
 );
 
-/** Figures a claim and its quote must share: numbers, and months, since "March 2019" isn't May. */
+/** The days of the dates in a text: the "31" of "31 December 2024" is no amount. */
+function dateDays(text: string): Set<string> {
+  return new Set(
+    [...text.matchAll(DATE)].flatMap((m) =>
+      (m[0].match(/\b\d{1,2}\b/g) ?? []).map((d) => String(Number(d))),
+    ),
+  );
+}
+
+const NUMBER_WORDS: Record<string, number> = Object.fromEntries([
+  ...'one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty'
+    .split(' ')
+    .map((w, i) => [w, i + 1] as const),
+  ...'thirty forty fifty sixty seventy eighty ninety'.split(' ').map((w, i) => [w, 30 + i * 10]),
+]);
+
+/** A period: "60 days", "sixty consecutive days", "a 12-month period", "(60) days". */
+const PERIOD = new RegExp(
+  String.raw`\b(\d[\d,.]*|${Object.keys(NUMBER_WORDS).join('|')})\)?(?:\s+|-)` +
+    String.raw`(?:(?:consecutive|calendar|business|working|full|clear)\s+)?` +
+    String.raw`(day|week|month|year|hour|minute)s?\b`,
+  'gi',
+);
+
+/** Each period in a text, as its number and its number written in words: "sixty days" is 60. */
+function periodsOf(text: string): { n: string; unit: string; worded: boolean }[] {
+  return [...text.matchAll(PERIOD)].flatMap((m) => {
+    const said = (m[1] ?? '').toLowerCase();
+    const worded = NUMBER_WORDS[said];
+    const n = String(worded ?? Number(said.replace(/,/g, '')));
+    if (n === 'NaN' || isYear(n)) return [];
+    return [{ n, unit: (m[2] ?? '').toLowerCase(), worded: worded !== undefined }];
+  });
+}
+
+/** Periods with their units, which a claim and its quote must share: 60 days aren't 60 months. */
+function periods(text: string): string[] {
+  return periodsOf(text).map((p) => `${p.n} ${p.unit}`);
+}
+
+/**
+ * Figures a claim and its quote must share: numbers, including those of periods written in words
+ * ("one year"), and months, since "March 2019" isn't May. A lone "one" is no figure: "the current
+ * one".
+ */
 function figures(text: string): string[] {
   return [
     ...numbers(text),
     ...[...text.matchAll(MONTH)].map((m) => m[0].slice(0, 3).toLowerCase()),
+    ...periodsOf(text).flatMap((p) => (p.worded ? [p.n] : [])),
   ];
+}
+
+/**
+ * The words that say what a table row is about. Unlike other words, they keep "current", which
+ * marks a class of assets here rather than a version: total current assets aren't total assets.
+ */
+function subjectWords(text: string): Set<string> {
+  const plain = text.replace(/\bnon-current\b/gi, 'noncurrent');
+  const out = words(plain);
+  if (/\bcurrent\b/i.test(plain)) out.add('curre');
+  return out;
 }
 
 function isYear(n: string): boolean {
@@ -79,47 +150,118 @@ function figureWeight(f: string): number {
   return /^\d/.test(f) && !isYear(f) ? 3 : 1;
 }
 
-/** A line that reads like a table row: pipes, or mostly figures ("Online 4,320 2,960 46%"). */
+/**
+ * A line that reads like a table row: pipes, or mostly figures ("Online 4,320 2,960 46%"). A date
+ * is one figure, so "For the year ended 31 December 2024" is a title, not a row.
+ */
 function isTableLine(line: string): boolean {
   if (line.trim().startsWith('|')) return true;
-  const tokens = line.trim().split(/\s+/);
+  const tokens = line.replace(DATE, ' ').trim().split(/\s+/).filter(Boolean);
   const figureTokens = tokens.filter((t) => /\d/.test(t)).length;
-  return tokens.length > 0 && figureTokens / tokens.length >= 0.3;
+  return figureTokens > 0 && figureTokens / tokens.length >= 0.3;
 }
 
-/** A passage sentence or table row; a row keeps its table's header row, which names its columns. */
-type Unit = { text: string; header?: string };
+/** A row of years, with or without labels: "Segment 2025 2024", "| | Note | 2024 | 2023 |". */
+function isYearRow(line: string): boolean {
+  const n = numbers(line);
+  return n.length > 0 && n.every(isYear);
+}
+
+/** The line under a year row that names its units: "CU CU", "Shares Shares CU CU", "$ %". */
+const UNIT_LINE =
+  /^(?:(?:CU|USD|EUR|GBP|INR|AUD|NZD|CAD|SGD|HKD|JPY|CHF|ZAR|US\$|\$|€|£|¥|₹|Rs\.?|%|'000|\$'000|000s?|thousands?|millions?|units?|shares?)(?:\s+|$))+$/i;
+
+/**
+ * A passage sentence or table row. A row keeps its table's header row, which names its columns,
+ * and its context: the titles, lead-in sentence and label rows that say what the table holds. Its
+ * block counts the rows under the same header.
+ */
+type Unit = {
+  text: string;
+  header?: string;
+  context?: string;
+  row?: boolean;
+  block?: { rows: number };
+};
 
 /**
  * Passage sentences and table rows: the units a quote is taken from. PDF text breaks sentences
  * at the end of each visual line, so prose lines are joined first; table rows stay on their own.
- * A table's first row is its header if it holds only labels and years ("Segment 2025 2024").
+ * A table's first row is its header if it holds only labels and years ("Segment 2025 2024"), and
+ * a later row of years starts a new header. A table runs on across blank lines and the unit line
+ * under its header, and ends at the next title or sentence: a header never carries into the next
+ * table. Titles and a lead-in ("... is set out below:") just before a table are its context.
  */
 function unitsOf(text: string): Unit[] {
   const units: Unit[] = [];
   let prose = '';
   let continues = false;
-  let header: string | undefined;
-  let inTable = false;
+  let table: { header?: string; block: { rows: number }; labels: string[] } | null = null;
+  let caption: string[] = [];
+  const closeTable = () => {
+    if (table) caption = [];
+    table = null;
+  };
+  const addCaption = (line: string) => {
+    caption = [...caption, line].slice(-4);
+  };
   const flush = () => {
-    for (const sentence of prose.split(/(?<=[.!?])\s+/)) units.push({ text: sentence });
+    const sentences = prose
+      .split(/(?<=[.!?])\s+/)
+      .map((s) => s.trim())
+      .filter(Boolean);
     prose = '';
+    if (sentences.length === 0) return;
+    closeTable();
+    for (const sentence of sentences) {
+      units.push({ text: sentence });
+      // A lead-in or a title says what follows; a full sentence moves on to something else.
+      const title = !/[.!?]$/.test(sentence) && sentence.split(/\s+/).length <= 20;
+      if (sentence.endsWith(':') || title) addCaption(sentence);
+      else caption = [];
+    }
   };
   for (const raw of text.split('\n')) {
     const line = raw.trim();
     if (line && isTableLine(line)) {
       flush();
-      if (inTable && header) units.push({ text: line, header });
-      else units.push({ text: line });
-      if (!inTable) header = numbers(line).every(isYear) ? line : undefined;
-      inTable = true;
+      continues = false;
+      if (/^\|[\s:|-]+$/.test(line)) continue; // the |---|---| rule under a header
+      const opens = table === null;
+      table ??= { block: { rows: 0 }, labels: [] };
+      if ((opens && line.startsWith('|')) || isYearRow(line)) {
+        table.header = line;
+        table.block = { rows: 0 };
+        table.labels = [];
+        units.push({ text: line });
+        continue;
+      }
+      if (figures(line).length === 0) {
+        // A label row heading the rows under it: "| **Lease commitments - operating** | | |".
+        table.labels = [...table.labels, line].slice(-2);
+        units.push({ text: line });
+        continue;
+      }
+      const context = [...caption, ...table.labels].join('\n');
+      units.push({ text: line, header: table.header, context, row: true, block: table.block });
+      table.block.rows++;
+      continue;
+    }
+    if (!line) {
+      flush();
       continues = false;
       continue;
     }
-    inTable = false;
-    if (!line || /^#{1,6}\s/.test(line)) {
+    if (table?.header && table.block.rows === 0 && UNIT_LINE.test(line)) {
+      table.labels = [...table.labels, line];
+      continue;
+    }
+    if (/^#{1,6}\s/.test(line)) {
       flush();
-      if (line) units.push({ text: line.replace(/^#{1,6}\s+/, '') });
+      closeTable();
+      const heading = line.replace(/^#{1,6}\s+/, '');
+      units.push({ text: heading });
+      addCaption(heading);
       continues = false;
       continue;
     }
@@ -129,19 +271,38 @@ function unitsOf(text: string): Unit[] {
     continues = line.split(/\s+/).length >= 8 && !/[.!?:]$/.test(line);
   }
   flush();
-  return units.map((u) => ({ ...u, text: u.text.trim() })).filter((u) => u.text);
+  return units.filter((u) => u.text);
 }
 
 /**
  * Negation and exclusion: a claim and its source must agree on these, like they must on numbers.
- * Some words negate by prefix or meaning: "non-refundable", "ineligible", "prohibited".
+ * Some words negate by prefix or meaning: "non-refundable", "ineligible", "prohibited". Accounts
+ * name classes with "non-" that negate nothing: "non-current liabilities".
  */
 const NEGATION = new RegExp(
-  String.raw`\b(?:not|no|never|none|nor|neither|without|except|unless|cannot|non-\w+|` +
+  String.raw`\b(?:not|no|never|none|nor|neither|without|except|unless|cannot|` +
+    String.raw`non-(?!(?:current|controlling|cash|financial|operating|recurring|executive|trading)\b)\w+|` +
     'nonrefundable|ineligible|invalid|void|prohibited|forbidden|banned|disallowed|' +
     String.raw`unavailable|uncovered|uninsured|unpaid|unlimited)\b|n't\b|\bexclu`,
   'i',
 );
+
+/** A duty: "must", "required", "only if". */
+const DUTY =
+  /\b(?:must|required|requires|need(?:s|ed)? to|ha(?:s|ve|d) to|only (?:if|when|after|before|within))\b/i;
+/** A rule that negates twice: "no action ... unless it is started within one year". */
+const NOT_UNLESS = /(?:\b(?:no|not|never|cannot)\b|n't\b)[^.;:]*?\b(?:unless|until|except)\b/i;
+
+/**
+ * Whether a claim and its source agree on negation. "No action shall be brought unless it is
+ * started within one year" states the duty "you must start the action within one year".
+ */
+function sameSense(claim: string, source: string): boolean {
+  if (NEGATION.test(claim) === NEGATION.test(source)) return true;
+  return (
+    (DUTY.test(claim) && NOT_UNLESS.test(source)) || (DUTY.test(source) && NOT_UNLESS.test(claim))
+  );
+}
 
 function anyOf(list: string): RegExp {
   return new RegExp(String.raw`\b(?:${list.split(' ').join('|')})\b`, 'i');
@@ -154,6 +315,11 @@ const DIRECTIONS: [RegExp, RegExp][] = [
     anyOf('under below less fewer lower'),
   ],
   [anyOf('before'), anyOf('after')],
+  // An opening balance isn't the closing one.
+  [
+    anyOf('beginning begin begins opening start starts started starting'),
+    anyOf('end ends closing'),
+  ],
   [
     anyOf(
       'rise rises rose risen rising increase increases increased increasing ' +
@@ -257,13 +423,15 @@ function columnOf(line: string, figure: string): number {
 
 /**
  * In a table, a year the claim gives a figure ("2,960 in 2025") must head that figure's column.
- * The figure is the one nearest the year in the claim, preferring one written before it.
+ * The figure is the one nearest the year in the claim, preferring one written before it; the day
+ * of a date ("31 December 2024") is no figure.
  */
 function inColumns(claim: string, row: string, header: string): boolean {
   const tokens = claim.split(/\s+/);
   const at = (f: string) => tokens.flatMap((t, i) => (numbers(t).includes(f) ? [i] : []));
   const inRow = numbers(row);
-  const values = numbers(claim).filter((n) => !isYear(n) && inRow.includes(n));
+  const days = dateDays(claim);
+  const values = numbers(claim).filter((n) => !isYear(n) && !days.has(n) && inRow.includes(n));
   for (const year of numbers(claim).filter(isYear)) {
     if (inRow.includes(year) || !numbers(header).includes(year)) continue;
     const y = at(year)[0] ?? 0;
@@ -284,53 +452,80 @@ function inColumns(claim: string, row: string, header: string): boolean {
 const MAJORITY = 0.65;
 
 /**
- * The passage sentence that backs the claim on its own, or null. It is the sentence sharing the
- * most words and figures with the claim, so a claim can't take its figure from one sentence and
- * its subject from another. It must hold every figure, agree on negation and direction, share
- * most of the claim's words, and not credit its fact to the opposite version.
+ * The passage sentence or table row that backs the claim on its own, or null. It is the unit
+ * sharing the most words and figures with the claim, so a claim can't take its figure from one
+ * sentence and its subject from another; a row is read with its header and the titles above its
+ * table. It must hold every figure, agree on negation and direction, share most of the claim's
+ * words, and not credit its fact to the opposite version. A row must also be about what the claim
+ * is about: the revenue row doesn't back a claim about profit.
  */
 function quoteFor(claim: string, refs: VersionRefs, passage: string): string | null {
   const fact = withoutVersionRefs(claim);
   const claimWords = words(fact);
   const claimFigures = figures(fact);
-  const units = unitsOf(passage).map((u) => ({
-    ...u,
-    words: words(u.text),
-    figures: figures(withoutVersionRefs(u.text)),
-  }));
+  const claimPeriods = periods(fact);
+  const units = unitsOf(passage).map((u) => {
+    // "Note 31" in a title refers to a note; it states no figure.
+    const around = `${u.header ?? ''}\n${u.context ?? ''}`.replace(/\bnotes?\s+\d+\b/gi, ' ');
+    const own = words(u.text);
+    const stated = figures(withoutVersionRefs(u.text));
+    return {
+      ...u,
+      own,
+      words: new Set([...own, ...words(around)]),
+      stated,
+      figures: [...stated, ...figures(around)],
+      periods: [...periods(u.text), ...periods(around)],
+    };
+  });
   const shared = (w: Set<string>) => [...claimWords].filter((x) => w.has(x)).length;
   const score = (u: (typeof units)[number]) =>
     shared(u.words) +
     claimFigures.filter((f) => u.figures.includes(f)).reduce((s, f) => s + figureWeight(f), 0);
   const scores = units.map(score);
   const top = Math.max(0, ...scores);
-  // Among the best matches, one that agrees on negation; a lower match never stands in, so
-  // "Flood damage is not covered" can't lean on "Earthquake damage is not covered".
-  const negative = NEGATION.test(fact);
-  const quote = units.find((u, i) => scores[i] === top && NEGATION.test(u.text) === negative);
-  if (!quote || top === 0) return null;
-  if (opposes(fact, quote.text)) return null;
-  const header = quote.header ?? '';
-  const sourceFigures = [...quote.figures, ...figures(header)];
-  if (claimFigures.some((f) => !sourceFigures.includes(f))) return null;
-  const sourceWords = new Set([...quote.words, ...words(header)]);
+  if (top === 0) return null;
+  // Among the best matches, one that agrees on negation and direction; a lower match never stands
+  // in, so "Flood damage is not covered" can't lean on "Earthquake damage is not covered".
+  const quote = units.find(
+    (u, i) => scores[i] === top && sameSense(fact, u.text) && !opposes(fact, u.text),
+  );
+  if (!quote) return null;
+  if (claimFigures.some((f) => !quote.figures.includes(f))) return null;
+  if (claimPeriods.some((p) => !quote.periods.includes(p))) return null;
+  // Most of the claim's words and figures together, and at least half its words.
+  const have = shared(quote.words);
   const total = claimWords.size + claimFigures.length;
-  if (total === 0 || (shared(sourceWords) + claimFigures.length) / total < MAJORITY) return null;
+  if (total === 0 || (have + claimFigures.length) / total < MAJORITY) return null;
+  if (have < claimWords.size / 2) return null;
+  // A row must be about what the claim is about: the revenue row doesn't back a claim about
+  // profit. A table of one row is about what its title or lead-in says.
+  if (quote.row) {
+    const label = subjectWords(quote.text);
+    const subject =
+      quote.block?.rows === 1 ? new Set([...label, ...subjectWords(quote.context ?? '')]) : label;
+    const about = subjectWords(fact);
+    if ([...subject].filter((w) => about.has(w)).length < Math.min(2, label.size)) return null;
+  }
   // Another sentence that matches the claim's words better but states other figures is where
   // the claim's subject is; the figure came from elsewhere.
-  const own = shared(quote.words);
   const elsewhere = units.some(
-    (u) => u !== quote && shared(u.words) > own && u.figures.some((f) => !claimFigures.includes(f)),
+    (u) => u !== quote && shared(u.words) > have && u.stated.some((f) => !claimFigures.includes(f)),
   );
   if (elsewhere) return null;
-  // A claim word the quote lacks may lead to a sentence saying the opposite: "the main building
-  // and garage are covered" beside "The garage is not covered".
-  const lacking = [...claimWords].filter((w) => !sourceWords.has(w));
+  // A specific claim word the quote lacks may lead to a sentence saying the opposite: "the main
+  // building and garage are covered" beside "The garage is not covered". A word the passage
+  // keeps using ("policy") or a title ("POLICY DEFINITIONS") leads nowhere in particular.
+  const negative = NEGATION.test(fact);
+  const lacking = [...claimWords].filter(
+    (w) => !quote.words.has(w) && units.filter((u) => u.own.has(w)).length <= 2,
+  );
   const contradicted = units.some(
     (u) =>
+      /[.!?;]$/.test(u.text) &&
       NEGATION.test(u.text) !== negative &&
-      shared(u.words) >= 2 &&
-      lacking.some((w) => u.words.has(w)),
+      shared(u.own) >= 2 &&
+      lacking.some((w) => u.own.has(w)),
   );
   if (contradicted) return null;
   if (quote.header && !inColumns(fact, quote.text, quote.header)) return null;
@@ -406,13 +601,33 @@ function standsAlone(text: string): boolean {
  * backed on its own, keeping the version named before it ("..., and it was 10,000").
  */
 function backParts(text: string, markers: number[], passages: Passage[]): Backing[] {
-  const parts: string[] = [];
+  const joined: string[] = [];
   for (const piece of text.split(CONJUNCTION)) {
-    const last = parts.length - 1;
-    if (last >= 0 && !standsAlone(piece)) parts[last] += ` ${piece}`;
-    else parts.push(piece);
+    const last = joined.length - 1;
+    if (last >= 0 && !standsAlone(piece)) joined[last] += ` ${piece}`;
+    else joined.push(piece);
   }
-  if (parts.length < 2) return [];
+  for (const parts of [joined, listItems(text)]) {
+    if (parts.length < 2) continue;
+    const backed = backEach(parts, markers, passages);
+    if (backed.length > 0) return backed;
+  }
+  return [];
+}
+
+/**
+ * The items of a list of figures: "cash on hand of 12,643, cash at bank of 1,689,499, and cash on
+ * deposit of 1,190,537". Every item must state a figure and what it is, so a comma that only sets
+ * off a phrase ("The flood deductible, for policies issued in 2024, is 5,000") splits nothing.
+ */
+function listItems(text: string): string[] {
+  const items = text.split(/,\s+/);
+  const states = (item: string) => numbers(item).some((n) => !isYear(n)) && words(item).size > 0;
+  return items.length > 1 && items.every(states) ? items : [];
+}
+
+/** Each part backed on its own, keeping the version named before it; empty if any part fails. */
+function backEach(parts: string[], markers: number[], passages: Passage[]): Backing[] {
   const backed: Backing[] = [];
   let scope = NO_REFS;
   for (const part of parts) {
@@ -492,6 +707,12 @@ function isClaim(text: string): boolean {
  * another. A sentence that joins two statements can still be backed part by part.
  */
 export function verifyAnswer(text: string, passages: Passage[]): VerifiedAnswer {
+  // A refusal says only that. What the model adds about the passages can't be checked like a
+  // claim; the closest passages, shown under the refusal, say what the documents do hold.
+  if (isRefusal(text)) {
+    const block: AnswerBlock = { text: REFUSAL_SENTENCE, citations: [], flag: null };
+    return { content: REFUSAL_SENTENCE, blocks: [block], citations: [], refused: true };
+  }
   const citations: CitationDraft[] = [];
   const numberFor = new Map<string, number>();
   const cite = (passageIndex: number, quote: string): number => {
@@ -531,5 +752,5 @@ export function verifyAnswer(text: string, passages: Passage[]): VerifiedAnswer 
           : null;
     return { text: segment.text, citations: kept, flag };
   });
-  return { content: stripMarkers(text), blocks, citations, refused: isRefusal(text) };
+  return { content: stripMarkers(text), blocks, citations, refused: false };
 }

@@ -194,3 +194,43 @@ probe test before reporting it. What it caught in the AI's work, and what change
   citation to it, because `citations.chunk_id` was `on delete cascade` even though the DTO says
   the passage becomes null. Caught while writing the "read again" test, which re-indexes a
   version that past answers cite.
+
+## 2026-12-11: the first real eval run, against the AI's own strict verifier
+
+The AI tightened the citation verifier in a workflow of its own: one passage sentence must back
+each claim, with figures, negation, direction and table columns agreeing. It passed all 92 of
+the AI's tests. The first run of the eval set (two public documents: a model set of financial
+statements and a homeowners policy) showed the tests had only ever fed it tidy sentences:
+
+- **Half the correct answers were flagged.** 8 of 16 answers were right and still underlined as
+  unverified, with no citation. Replaying three captured runs (the raw model text and the exact
+  passages) through the verifier put each one down to a cause:
+  - a table row was read alone, so "the company's total revenue" had too few words in common
+    with a row labelled "Revenue";
+  - the lead-in sentence above a table ("The aggregate compensation ... is set out below:")
+    outscored the row holding the figure;
+  - in text read from the PDF, the year header was lost across its "CU CU" line and the blank
+    line before the rows;
+  - the "contradicted elsewhere" rule fired on a heading ("POLICY DEFINITIONS") and on any
+    sentence sharing the running word "policy";
+  - "No action shall be brought unless it is started within one year" counted as negative
+    against "you must start the action within one year".
+- **Every refusal showed flagged sentences.** The prompt asked for a note on what the passages
+  do contain after the refusal; such notes can't be backed by a quote, so they were always
+  flagged. A refusal is now only the refusal sentence, with the closest passages under it.
+- **It also let one wrong answer through that its tests missed:** "Total assets were 12,000",
+  read off a "Total current assets" row.
+
+Now a row is read with its header, its table's titles and lead-in, and must be about what the
+claim is about. Words that only frame a figure are ignored. Periods keep their units, so "one
+month" isn't "one year". Across the same 48 captured answers:
+
+| | Before | After |
+|---|---|---|
+| Answers with a flagged sentence | 24 | 3 |
+| Answers keeping a citation | 28 | 45 |
+| Refusals showing flagged sentences | 17/17 | 0/17 |
+
+The 3 still flagged are one list item ("vandalism ... if the dwelling has been vacant for more
+than 60 consecutive days"). Its "we do not cover" lead-in sits in an earlier passage, so no
+quote in the cited passage says "not covered".
