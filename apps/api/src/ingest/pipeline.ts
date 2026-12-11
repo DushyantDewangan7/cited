@@ -4,14 +4,18 @@ import type { AppDeps } from '../app';
 import type { Db } from '../db/client';
 import { chunks, documents, documentVersions, jobs, pageTranscripts } from '../db/schema';
 import { type Tx, withUser } from '../db/withUser';
-import { chunkDocument, countTables, embeddingInput } from './chunk';
+import { log } from '../lib/log';
+import { chunkDocument, countTables, embeddingInput, overviewText } from './chunk';
 import { parseDocx } from './parse/docx';
 import { parsePdf } from './parse/pdf';
 import { parseText } from './parse/text';
 import { type TranscriptCache, transcribeHardPages } from './transcribe';
 import { IngestError, type ParsedDoc } from './types';
 
-export type IngestDeps = Pick<AppDeps, 'config' | 'db' | 'store' | 'embedder' | 'transcriber'>;
+export type IngestDeps = Pick<
+  AppDeps,
+  'config' | 'db' | 'store' | 'embedder' | 'transcriber' | 'describer'
+>;
 export type IngestJob = {
   id: string;
   userId: string;
@@ -161,7 +165,7 @@ export async function runIngest(deps: IngestDeps, job: IngestJob): Promise<'done
     chunks: drafts.length,
   };
 
-  await withUser(db, job.userId, async (tx) => {
+  const current = await withUser(db, job.userId, async (tx) => {
     // Write only while this worker still holds the job; the row lock serialises competing runs.
     const held = await tx.execute(
       sql`select 1 from jobs where id = ${job.id} and locked_by = ${job.lockedBy} for update`,
@@ -184,7 +188,7 @@ export async function runIngest(deps: IngestDeps, job: IngestJob): Promise<'done
         })),
       );
     }
-    await switchOn(tx, {
+    return switchOn(tx, {
       versionId: target.id,
       versionNo: target.versionNo,
       documentId: target.documentId,
@@ -194,10 +198,35 @@ export async function runIngest(deps: IngestDeps, job: IngestJob): Promise<'done
       embeddingModel: embedder.model,
     });
   });
+
+  // The overview comes after the switch, so a slow or failed one never holds the document back.
+  if (current && deps.describer && !target.summary) {
+    const overview = await deps.describer.describe({
+      title: target.filename,
+      text: overviewText(drafts),
+    });
+    if (overview) {
+      await withUser(db, job.userId, (tx) =>
+        tx
+          .update(documentVersions)
+          .set({
+            summary: overview.summary,
+            topics: overview.topics,
+            suggestedQuestions: overview.questions,
+          })
+          .where(eq(documentVersions.id, target.id)),
+      );
+    } else {
+      log.warn('overview_skipped', { versionId: target.id });
+    }
+  }
   return 'done';
 }
 
-/** Marks the version ready and, if it is the newest ready one, makes it the document's current version. */
+/**
+ * Marks the version ready and, if it is the newest ready one, makes it the document's current
+ * version. Returns whether it became current.
+ */
 async function switchOn(
   tx: Tx,
   v: {
@@ -209,13 +238,13 @@ async function switchOn(
     pageCount: number | null;
     embeddingModel: string;
   },
-): Promise<void> {
+): Promise<boolean> {
   const [doc] = await tx
     .select()
     .from(documents)
     .where(eq(documents.id, v.documentId))
     .for('update');
-  if (!doc) return;
+  if (!doc) return false;
   let newest = true;
   if (doc.currentVersionId && doc.currentVersionId !== v.versionId) {
     const [current] = await tx
@@ -236,7 +265,7 @@ async function switchOn(
       readyAt: new Date(),
     })
     .where(eq(documentVersions.id, v.versionId));
-  if (!newest) return;
+  if (!newest) return false;
   if (doc.currentVersionId && doc.currentVersionId !== v.versionId) {
     await tx
       .update(documentVersions)
@@ -247,4 +276,5 @@ async function switchOn(
     .update(documents)
     .set({ currentVersionId: v.versionId, title: v.filename, updatedAt: new Date() })
     .where(eq(documents.id, v.documentId));
+  return true;
 }

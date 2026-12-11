@@ -21,6 +21,9 @@ export function versionDto(v: VersionRow): DocumentVersionDto {
     error: v.error,
     pageCount: v.pageCount,
     parseReport: v.parseReport ?? null,
+    overview: v.summary
+      ? { summary: v.summary, topics: v.topics ?? [], questions: v.suggestedQuestions ?? [] }
+      : null,
     createdAt: v.createdAt.toISOString(),
     readyAt: v.readyAt?.toISOString() ?? null,
   };

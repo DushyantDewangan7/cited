@@ -2,6 +2,7 @@ import { sql } from 'drizzle-orm';
 import express, { type Express } from 'express';
 import type { Answerer } from './ai/answer';
 import type { Embedder } from './ai/embeddings';
+import type { DocumentDescriber } from './ai/overview';
 import type { QueryRewriter } from './ai/rewrite';
 import { authRouter } from './auth/routes';
 import { chatRouter } from './chat/routes';
@@ -22,6 +23,8 @@ export type AppDeps = {
   transcriber: PageTranscriber | null;
   answerer: Answerer;
   rewriter: QueryRewriter;
+  /** Writes each document's summary, topics and questions; null to skip them. */
+  describer: DocumentDescriber | null;
 };
 
 /** Express reads a bare number as a hop count, other strings as names or addresses. */

@@ -45,6 +45,14 @@ export function ChatPanel({
   const hasOlder = docs?.some((d) => (d.currentVersion?.versionNo ?? 1) > 1) ?? false;
   const [includeOlder, setIncludeOlder] = useState(false);
   const scopeDoc = docs?.find((d) => d.id === scopeDocId) ?? null;
+  // The overview shown before the first question: the chosen document's, else the newest one's.
+  const featured =
+    (scopeDoc?.currentVersion?.overview ? scopeDoc : null) ??
+    docs
+      ?.filter((d) => d.currentVersion?.overview)
+      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0] ??
+    null;
+  const overview = featured?.currentVersion?.overview ?? null;
 
   const loadChats = useCallback(async () => {
     const list = await api<ChatDto[]>('/chats');
@@ -74,8 +82,8 @@ export function ChatPanel({
     end.current?.scrollIntoView({ block: 'end' });
   }, [messages, pending]);
 
-  async function send() {
-    const content = draft.trim();
+  async function send(question?: string) {
+    const content = (question ?? draft).trim();
     if (!content || pending) return;
     setProblem(null);
     let id = chatId;
@@ -187,7 +195,7 @@ export function ChatPanel({
 
       <div className="min-h-0 flex-1 overflow-y-auto px-5 py-5">
         {messages.length === 0 && !pending ? (
-          <div className="mx-auto mt-[10vh] max-w-md">
+          <div className={`mx-auto max-w-md ${overview ? 'mt-4' : 'mt-[10vh]'}`}>
             <h2 className="text-[1.35rem] font-semibold leading-snug tracking-[-0.01em]">
               Ask about your documents
             </h2>
@@ -197,6 +205,39 @@ export function ChatPanel({
             </p>
             {readyCount === 0 && (
               <p className="mt-4 text-[0.9rem]">Upload a document on the left to start.</p>
+            )}
+            {featured && overview && (
+              <div className="mt-8 border-t pt-6">
+                <h3 className="truncate text-[0.95rem] font-semibold" title={featured.title}>
+                  {featured.title}
+                </h3>
+                <p className="mt-1.5 text-[0.95rem] leading-7">{overview.summary}</p>
+                {overview.topics.length > 0 && (
+                  <p className="mt-2 text-[0.85rem] text-muted-foreground">
+                    Covers {overview.topics.join(', ')}.
+                  </p>
+                )}
+                {overview.questions.length > 0 && (
+                  <ul className="mt-4 flex flex-col gap-1.5" aria-label="Questions it answers">
+                    {overview.questions.map((q) => (
+                      <li key={q}>
+                        <button
+                          type="button"
+                          onClick={() => void send(q)}
+                          disabled={pending !== null}
+                          className="w-full rounded-lg border border-input px-3 py-2 text-left text-[0.9rem] hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60"
+                        >
+                          {q}
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                <p className="mt-3 text-[0.75rem] text-muted-foreground">
+                  Summary written by AI when the document was indexed. Answers quote the document
+                  itself.
+                </p>
+              </div>
             )}
           </div>
         ) : (

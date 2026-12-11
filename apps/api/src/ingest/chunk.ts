@@ -239,3 +239,24 @@ export function embeddingInput(title: string, c: ChunkDraft): string {
   const page = c.pageStart ? ` (page ${c.pageStart})` : '';
   return `${title}${section}${page}\n\n${c.content}`;
 }
+
+/**
+ * The text an overview is written from: a short document whole, a long one as an even sample
+ * of its passages from start to end, within `budget` characters.
+ */
+export function overviewText(drafts: ChunkDraft[], budget = 24_000): string {
+  const sep = '\n\n';
+  const total = drafts.reduce((n, d) => n + d.content.length + sep.length, 0);
+  if (total <= budget) return drafts.map((d) => d.content).join(sep);
+  const count = Math.max(1, Math.floor(budget / (total / drafts.length)));
+  const picked: string[] = [];
+  let used = 0;
+  for (let i = 0; i < count; i++) {
+    const index = Math.round((i * (drafts.length - 1)) / Math.max(1, count - 1));
+    const content = drafts[index]?.content ?? '';
+    if (used + content.length + sep.length > budget) break;
+    picked.push(content);
+    used += content.length + sep.length;
+  }
+  return picked.join(sep);
+}

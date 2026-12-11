@@ -47,6 +47,7 @@ export async function makeApp(
     store: new Proxy({} as AppDeps['store'], { get: () => notReady('store') }),
     embedder: new Proxy({} as AppDeps['embedder'], { get: () => notReady('embedder') }),
     transcriber: null,
+    describer: null,
     answerer: new Proxy({} as AppDeps['answerer'], { get: () => notReady('answerer') }),
     rewriter: new Proxy({} as AppDeps['rewriter'], { get: () => notReady('rewriter') }),
     ...overrides,

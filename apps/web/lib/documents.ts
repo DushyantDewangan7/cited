@@ -70,7 +70,13 @@ export function useDocuments() {
     void refresh();
   }, [refresh]);
 
-  const busy = docs?.some((d) => PROCESSING.has(d.latestVersion.status)) ?? false;
+  // Also poll for a minute after a version is ready: its overview is written just after.
+  const busy =
+    docs?.some((d) => {
+      if (PROCESSING.has(d.latestVersion.status)) return true;
+      const v = d.currentVersion;
+      return v?.readyAt && !v.overview && Date.now() - Date.parse(v.readyAt) < 60_000;
+    }) ?? false;
   useEffect(() => {
     if (!busy) return;
     const timer = setInterval(() => void refresh(), 2000);

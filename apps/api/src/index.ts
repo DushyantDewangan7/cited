@@ -10,6 +10,7 @@ import {
   type LlmProvider,
   parseChain,
 } from './ai/llm';
+import { createDescriber } from './ai/overview';
 import { createRewriter } from './ai/rewrite';
 import { type AppDeps, createApp } from './app';
 import { loadConfig } from './config';
@@ -49,17 +50,25 @@ const transcriber =
     ? createGeminiTranscriber(gemini, config.TRANSCRIBE_MODELS)
     : null;
 
-const providers: LlmProvider[] = parseChain(config.LLM_CHAIN).flatMap(({ kind, model }) => {
-  if (kind === 'gemini') return gemini ? [geminiProvider(gemini, model)] : [];
-  return glm ? [anthropicCompatibleProvider(glm, model)] : [];
-});
+const toProviders = (spec: string): LlmProvider[] =>
+  parseChain(spec).flatMap(({ kind, model }) => {
+    if (kind === 'gemini') return gemini ? [geminiProvider(gemini, model)] : [];
+    return glm ? [anthropicCompatibleProvider(glm, model)] : [];
+  });
+const providers = toProviders(config.LLM_CHAIN);
 if (providers.length === 0)
   log.warn('no_answer_models', { note: 'answers will fail until a key is set' });
 log.info('answer_chain', { models: providers.map((p) => p.id).join(' > ') });
+const onSkip = (model: string, reason: string) => log.warn('llm_fallback', { model, reason });
 const llm = createLlmChain(providers, {
   firstTokenTimeoutMs: config.LLM_FIRST_TOKEN_TIMEOUT_MS,
-  onSkip: (model, reason) => log.warn('llm_fallback', { model, reason }),
+  onSkip,
 });
+const overviewProviders = toProviders(config.OVERVIEW_CHAIN);
+const describer =
+  overviewProviders.length > 0
+    ? createDescriber(createLlmChain(overviewProviders, { firstTokenTimeoutMs: 30_000, onSkip }))
+    : null;
 
 const deps: AppDeps = {
   config,
@@ -69,6 +78,7 @@ const deps: AppDeps = {
   transcriber,
   answerer: createAnswerer(llm),
   rewriter: createRewriter(llm),
+  describer,
 };
 
 const server = createServer(createApp(deps));

@@ -29,6 +29,8 @@ const schema = z.object({
     .min(1)
     .default('gemini:gemini-3.8-flash,glm:glm-5,gemini:gemini-3.5-flash-lite'),
   LLM_FIRST_TOKEN_TIMEOUT_MS: z.coerce.number().int().positive().default(15_000),
+  // Document overviews run in the background: the cheapest models first.
+  OVERVIEW_CHAIN: z.string().min(1).default('gemini:gemini-3.5-flash-lite,glm:glm-5'),
   // Scanned and table pages are read by Gemini, these models in order, comma separated.
   TRANSCRIBE_MODELS: z
     .string()

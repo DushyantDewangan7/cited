@@ -63,6 +63,14 @@ export type ParseReport = {
   chunks: number;
 };
 
+/** What a document is about, written when it's indexed, for someone who hasn't read it. */
+export type DocumentOverview = {
+  summary: string;
+  topics: string[];
+  /** Questions the document answers; the chat offers them as starting points. */
+  questions: string[];
+};
+
 export type DocumentVersionDto = {
   id: string;
   versionNo: number;
@@ -75,6 +83,7 @@ export type DocumentVersionDto = {
   error: string | null;
   pageCount: number | null;
   parseReport: ParseReport | null;
+  overview: DocumentOverview | null;
   createdAt: string;
   readyAt: string | null;
 };
