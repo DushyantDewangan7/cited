@@ -197,7 +197,8 @@ export type AnswerBlock = {
   flag: 'uncited' | 'unsupported' | null;
 };
 
-export type MessageStatus = 'answered' | 'refused' | 'error' | 'redacted';
+/** `incomplete`: the answer stopped partway; what was shown is kept, verified as usual. */
+export type MessageStatus = 'answered' | 'refused' | 'error' | 'redacted' | 'incomplete';
 
 export type MessageDto = {
   id: string;

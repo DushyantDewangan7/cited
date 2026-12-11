@@ -62,6 +62,7 @@ log.info('answer_chain', { models: providers.map((p) => p.id).join(' > ') });
 const onSkip = (model: string, reason: string) => log.warn('llm_fallback', { model, reason });
 const llm = createLlmChain(providers, {
   firstTokenTimeoutMs: config.LLM_FIRST_TOKEN_TIMEOUT_MS,
+  stallTimeoutMs: config.LLM_STALL_TIMEOUT_MS,
   onSkip,
 });
 const overviewProviders = toProviders(config.OVERVIEW_CHAIN);

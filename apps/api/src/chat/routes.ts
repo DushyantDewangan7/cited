@@ -24,7 +24,7 @@ import {
   titleFrom,
   touchChat,
 } from './repo';
-import { passesGate, retrieve } from './retrieve';
+import { type Passage, passesGate, retrieve } from './retrieve';
 import { verifyAnswer } from './verify';
 
 export function chatRouter(deps: AppDeps): Router {
@@ -72,11 +72,15 @@ export function chatRouter(deps: AppDeps): Router {
     const save = (input: Omit<Parameters<typeof saveAssistantMessage>[1], 'userId' | 'chatId'>) =>
       withUser(db, userId, (tx) => saveAssistantMessage(tx, { userId, chatId, ...input }));
 
+    // What the reader has already seen, so an answer that stops partway can still be kept.
+    let passages: Passage[] = [];
+    let shown = '';
+    let shownBy = '';
     try {
       sse.send({ type: 'status', stage: 'searching' });
       const query = await rewriter.rewrite(history, body.content);
       const [embedding = []] = await embedder.embed([query], 'query');
-      const passages = await withUser(db, userId, (tx) =>
+      passages = await withUser(db, userId, (tx) =>
         retrieve(tx, {
           embedding,
           query,
@@ -108,8 +112,11 @@ export function chatRouter(deps: AppDeps): Router {
       let text = '';
       let model = '';
       for await (const event of answerer.stream({ question: query, passages }, sse.signal)) {
-        if (event.type === 'text') sse.send({ type: 'text', text: event.text });
-        else {
+        if (event.type === 'text') {
+          shown += event.text;
+          shownBy = event.model;
+          sse.send({ type: 'text', text: event.text });
+        } else {
           text = event.text;
           model = event.model;
         }
@@ -130,7 +137,31 @@ export function chatRouter(deps: AppDeps): Router {
       });
       sse.send({ type: 'done', message });
     } catch (err) {
-      if (sse.signal.aborted) return; // the reader left; nobody to tell
+      // The model went quiet or failed partway, or the reader left: keep what was shown,
+      // verified like any answer, marked incomplete.
+      if (shown.trim()) {
+        log.warn('answer_incomplete', {
+          chatId,
+          left: sse.signal.aborted,
+          ...describeError(err),
+        });
+        const verified = verifyAnswer(shown.trimEnd(), passages);
+        const message = await save({
+          content: verified.content,
+          status: 'incomplete',
+          blocks: verified.blocks,
+          model: shownBy || null,
+          passages: null,
+          sources: passages,
+          citations: verified.citations.flatMap((c) => {
+            const passage = passages[c.passageIndex];
+            return passage ? [{ n: c.n, passage, citedText: c.citedText }] : [];
+          }),
+        }).catch(() => null);
+        if (message) sse.send({ type: 'done', message });
+        return;
+      }
+      if (sse.signal.aborted) return; // the reader left before anything was shown
       log.error('answer_failed', { chatId, ...describeError(err) });
       const unavailable = err instanceof LlmUnavailableError;
       sse.send({ type: 'error', error: unavailable ? 'answer_unavailable' : 'answer_failed' });

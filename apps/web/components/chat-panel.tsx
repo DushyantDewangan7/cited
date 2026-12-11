@@ -1,7 +1,7 @@
 'use client';
 
 import type { ChatDto, DocumentDto, MessageDto, PassageDto } from '@cited/shared';
-import { ArrowUp, X } from 'lucide-react';
+import { ArrowUp, Square, X } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AnswerView, StreamingAnswer } from '@/components/answer-view';
 import { Button } from '@/components/ui/button';
@@ -39,6 +39,7 @@ export function ChatPanel({
   const [draft, setDraft] = useState('');
   const [problem, setProblem] = useState<string | null>(null);
   const end = useRef<HTMLDivElement>(null);
+  const stopper = useRef<AbortController | null>(null);
 
   const readyCount = docs?.filter((d) => d.currentVersion).length ?? 0;
   // The switch only matters once some document has an older version to search.
@@ -82,11 +83,37 @@ export function ChatPanel({
     end.current?.scrollIntoView({ block: 'end' });
   }, [messages, pending]);
 
+  /** An answer cut short on this screen, shown until the server's saved copy replaces it. */
+  function keepPartial(chat: string, text: string) {
+    const partial: MessageDto = {
+      id: `local-partial-${Date.now()}`,
+      role: 'assistant',
+      content: text.trim(),
+      status: 'incomplete',
+      blocks: null,
+      citations: [],
+      passages: null,
+      model: null,
+      createdAt: new Date().toISOString(),
+    };
+    setMessages((m) => [...m, partial]);
+    // The server keeps what was shown, verified; fetch that copy once it's saved.
+    setTimeout(() => {
+      api<MessageDto[]>(`/chats/${chat}/messages`)
+        .then((saved) => setMessages((m) => (m.includes(partial) ? saved : m)))
+        .catch(() => undefined);
+    }, 1200);
+  }
+
   async function send(question?: string) {
     const content = (question ?? draft).trim();
     if (!content || pending) return;
     setProblem(null);
     let id = chatId;
+    let shown = '';
+    let finished = false;
+    const controller = new AbortController();
+    stopper.current = controller;
     try {
       if (!id) {
         const chat = await postJson<ChatDto>('/chats', {});
@@ -112,19 +139,38 @@ export function ChatPanel({
         ...(scopeDocId ? { documentId: scopeDocId } : {}),
         ...(hasOlder && includeOlder ? { includeSuperseded: true } : {}),
       };
-      await askStream(id, body, (e) => {
-        if (e.type === 'status') setPending((p) => p && { ...p, stage: e.stage });
-        else if (e.type === 'sources') setPending((p) => p && { ...p, sources: e.passages });
-        else if (e.type === 'text') setPending((p) => p && { ...p, text: p.text + e.text });
-        else if (e.type === 'done') {
-          setMessages((m) => [...m, e.message]);
-          setPending(null);
-        }
-      });
+      const chat = id;
+      await askStream(
+        chat,
+        body,
+        (e) => {
+          if (e.type === 'status') setPending((p) => p && { ...p, stage: e.stage });
+          else if (e.type === 'sources') setPending((p) => p && { ...p, sources: e.passages });
+          else if (e.type === 'text') {
+            shown += e.text;
+            setPending((p) => p && { ...p, text: p.text + e.text });
+          } else if (e.type === 'done') {
+            finished = true;
+            setMessages((m) => [...m, e.message]);
+            setPending(null);
+          }
+        },
+        controller.signal,
+      );
       setPending(null);
+      // The stream ended without its final message (a dropped connection): keep what came.
+      if (!finished && shown.trim()) keepPartial(chat, shown);
       await loadChats();
     } catch (err) {
       setPending(null);
+      if (id && shown.trim() && !finished) {
+        keepPartial(id, shown);
+        if (!controller.signal.aborted) {
+          setProblem('The answer was cut off. Ask again for the rest.');
+        }
+        return;
+      }
+      if (controller.signal.aborted) return;
       if (err instanceof ApiError && err.body.fields) {
         setProblem(
           Object.values(err.body.fields as Record<string, string>)[0] ?? 'Check your question.',
@@ -307,14 +353,26 @@ export function ChatPanel({
             disabled={readyCount === 0}
             className="max-h-40 min-h-[2.75rem] flex-1 resize-none bg-transparent px-2 py-1.5 text-base outline-none placeholder:text-muted-foreground disabled:cursor-not-allowed"
           />
-          <Button
-            type="submit"
-            size="icon"
-            disabled={!draft.trim() || pending !== null || readyCount === 0}
-            aria-label="Ask"
-          >
-            <ArrowUp />
-          </Button>
+          {pending ? (
+            <Button
+              type="button"
+              size="icon"
+              variant="outline"
+              onClick={() => stopper.current?.abort()}
+              aria-label="Stop answering"
+            >
+              <Square />
+            </Button>
+          ) : (
+            <Button
+              type="submit"
+              size="icon"
+              disabled={!draft.trim() || readyCount === 0}
+              aria-label="Ask"
+            >
+              <ArrowUp />
+            </Button>
+          )}
         </div>
         {(hasOlder || draft.length > MAX_QUESTION - 200) && (
           <div className="mt-1.5 flex items-center justify-between gap-3 px-1 text-[0.8rem] text-muted-foreground">

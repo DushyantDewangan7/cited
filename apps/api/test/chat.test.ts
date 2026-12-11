@@ -1,18 +1,24 @@
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { type ChatEvent, type MessageDto, REFUSAL_SENTENCE } from '@cited/shared';
 import type { Express } from 'express';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { createAnswerer } from '../src/ai/answer';
 import { createHashEmbedder } from '../src/ai/embeddings';
-import type { LlmRequest } from '../src/ai/llm';
+import { type Llm, type LlmRequest, LlmStalledError } from '../src/ai/llm';
 import { createRewriter } from '../src/ai/rewrite';
 import { createDiskStore } from '../src/files/store';
 import { processNextJob } from '../src/ingest/worker';
 import { ask, fakeLlm, isRewrite } from './fakes';
-import { makePdf, signedIn } from './fixtures';
-import { makeApp, resetDb, testConfig } from './helpers';
+import { makePdf, PASSWORD, signedIn } from './fixtures';
+import { makeApp, ownerQuery, resetDb, testConfig } from './helpers';
 
-async function setup(reply: (req: LlmRequest) => string | Error) {
-  const llm = fakeLlm(reply);
+async function setup(reply: ((req: LlmRequest) => string | Error) | Llm) {
+  const llm =
+    typeof reply === 'function'
+      ? fakeLlm(reply)
+      : Object.assign(reply, { requests: [] as LlmRequest[] });
   const config = testConfig();
   const { app, deps } = await makeApp({
     config,
@@ -159,6 +165,80 @@ describe('asking questions', () => {
     expect(message?.citations[0]).toMatchObject({ versionNo: 1, superseded: true });
     const history = await agent.get(`/chats/${older}/messages`);
     expect(history.body[1].citations[0]).toMatchObject({ versionNo: 1, superseded: true });
+  });
+
+  it('keeps an answer that stops partway as incomplete, verified like any answer', async () => {
+    const stalls: Llm = {
+      async *stream() {
+        yield { model: 'fake-model', text: 'The flood deductible is 2,500 per claim [1]. ' };
+        yield { model: 'fake-model', text: 'It also covers' };
+        throw new LlmStalledError('fake-model');
+      },
+      async complete() {
+        return { text: 'unused', model: 'fake-model' };
+      },
+    };
+    const { app, deps } = await setup(stalls);
+    const { agent, chatId } = await withPolicy(app, deps, 'a@example.com');
+    const { events } = await ask(agent, chatId, { content: 'What is the flood deductible?' });
+    expect(events.some((e) => e.type === 'error')).toBe(false);
+    const message = done(events);
+    expect(message).toMatchObject({ status: 'incomplete', model: 'fake-model' });
+    expect(message?.blocks?.[0]).toMatchObject({ citations: [1], flag: null });
+    expect(message?.blocks?.[0]?.text.trim()).toBe('The flood deductible is 2,500 per claim.');
+    expect(message?.content).toBe('The flood deductible is 2,500 per claim. It also covers');
+    const history = await agent.get(`/chats/${chatId}/messages`);
+    expect(history.body[1]).toEqual(message);
+  });
+
+  it('keeps what was shown when the reader leaves partway', async () => {
+    const waitsForever: Llm = {
+      async *stream(req) {
+        yield { model: 'fake-model', text: 'The flood deductible is 2,500 per claim [1]. ' };
+        await sleep(60_000, undefined, { signal: req.signal });
+      },
+      async complete() {
+        return { text: 'unused', model: 'fake-model' };
+      },
+    };
+    const { app, deps } = await setup(waitsForever);
+    const { agent, chatId } = await withPolicy(app, deps, 'a@example.com');
+    const cookie = String(
+      (await agent.post('/auth/login').send({ email: 'a@example.com', password: PASSWORD }))
+        .headers['set-cookie']?.[0] ?? '',
+    ).split(';')[0];
+    const server = createServer(app).listen(0);
+    try {
+      const { port } = server.address() as AddressInfo;
+      const leave = new AbortController();
+      const res = await fetch(`http://127.0.0.1:${port}/chats/${chatId}/messages`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', cookie: cookie ?? '' },
+        body: JSON.stringify({ content: 'What is the flood deductible?' }),
+        signal: leave.signal,
+      });
+      const reader = res.body?.getReader();
+      let seen = '';
+      while (!seen.includes('"type":"text"')) {
+        const chunk = await reader?.read();
+        if (!chunk || chunk.done) break;
+        seen += new TextDecoder().decode(chunk.value);
+      }
+      leave.abort();
+      let saved: { status: string; content: string } | undefined;
+      for (let i = 0; i < 40 && !saved; i++) {
+        await sleep(50);
+        saved = (
+          await ownerQuery().query(`select status, content from messages where role = 'assistant'`)
+        ).rows[0];
+      }
+      expect(saved).toEqual({
+        status: 'incomplete',
+        content: 'The flood deductible is 2,500 per claim.',
+      });
+    } finally {
+      server.close();
+    }
   });
 
   it('reports a failure and saves the message as an error', async () => {

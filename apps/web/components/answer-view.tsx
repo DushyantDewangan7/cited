@@ -86,6 +86,11 @@ export function AnswerView({
         <ClosestPassages passages={message.passages} onSelect={onSelect} />
       )}
 
+      {message.status === 'incomplete' && (
+        <p className="text-[0.8rem] text-muted-foreground">
+          This answer stopped before it finished. Ask again for the rest.
+        </p>
+      )}
       {flagged && (
         <p className="text-[0.8rem] text-muted-foreground">
           Dotted underlines mark sentences no passage backs. Treat them as unverified.

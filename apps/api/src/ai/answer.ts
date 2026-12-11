@@ -5,7 +5,7 @@ import type { Llm } from './llm';
 export type AnswerInput = { question: string; passages: Passage[] };
 
 export type AnswerEvent =
-  | { type: 'text'; text: string }
+  | { type: 'text'; text: string; model: string }
   | { type: 'end'; text: string; model: string };
 
 /** Writes an answer from the numbered passages only, streaming text with [n] markers. */
@@ -52,7 +52,7 @@ export function createAnswerer(llm: Llm): Answerer {
       })) {
         text += chunk.text;
         model = chunk.model;
-        yield { type: 'text', text: chunk.text };
+        yield { type: 'text', text: chunk.text, model: chunk.model };
       }
       yield { type: 'end', text, model };
     },

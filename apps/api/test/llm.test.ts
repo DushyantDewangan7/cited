@@ -1,6 +1,11 @@
 import { setTimeout as sleep } from 'node:timers/promises';
 import { describe, expect, it } from 'vitest';
-import { createLlmChain, type LlmProvider, LlmUnavailableError } from '../src/ai/llm';
+import {
+  createLlmChain,
+  type LlmProvider,
+  LlmStalledError,
+  LlmUnavailableError,
+} from '../src/ai/llm';
 
 type Behaviour = 'ok' | 'fail' | 'hang' | 'rate-limited' | 'fail-after-first' | 'empty';
 
@@ -82,6 +87,40 @@ describe('createLlmChain', () => {
       firstTokenTimeoutMs: 1_000,
     });
     await expect(collect(chain)).rejects.toThrow('dropped mid-answer');
+  });
+
+  it('ends an answer that stalls after it has started, keeping what arrived', async () => {
+    const stalls: LlmProvider = {
+      id: 'stalls',
+      async *stream(_req, signal) {
+        yield 'The flood deductible ';
+        await sleep(5_000, undefined, { signal });
+        yield 'never';
+      },
+    };
+    const chain = createLlmChain([stalls], { firstTokenTimeoutMs: 1_000, stallTimeoutMs: 50 });
+    const got: string[] = [];
+    const run = (async () => {
+      for await (const chunk of chain.stream(request)) got.push(chunk.text);
+    })();
+    await expect(run).rejects.toBeInstanceOf(LlmStalledError);
+    expect(got).toEqual(['The flood deductible ']);
+  });
+
+  it('stops the model when the reader stops early', async () => {
+    let aborted = false;
+    const long: LlmProvider = {
+      id: 'long',
+      async *stream(_req, signal) {
+        signal.addEventListener('abort', () => {
+          aborted = true;
+        });
+        for (let i = 0; i < 100; i++) yield `piece ${i} `;
+      },
+    };
+    const chain = createLlmChain([long], { firstTokenTimeoutMs: 1_000 });
+    for await (const _ of chain.stream(request)) break;
+    expect(aborted).toBe(true);
   });
 
   it('skips a rate-limited provider until its cooldown ends', async () => {
