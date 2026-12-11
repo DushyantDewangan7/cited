@@ -216,9 +216,16 @@ export function geminiProvider(ai: GoogleGenAI, model: string): LlmProvider {
           },
         }),
       );
+      let finish: string | undefined;
       for await (const chunk of response) {
         const text = chunk.text;
         if (text) yield text;
+        finish = chunk.candidates?.[0]?.finishReason ?? finish;
+      }
+      // Cut off by the token limit or stopped by a filter: what was written so far isn't the
+      // whole answer. Failing here (after it streamed) keeps it, marked incomplete.
+      if (finish && finish !== 'STOP' && finish !== 'FINISH_REASON_UNSPECIFIED') {
+        throw new Error(`${model} stopped early: ${finish}`);
       }
     },
   };
@@ -238,11 +245,16 @@ export function anthropicCompatibleProvider(client: Anthropic, model: string): L
         },
         { signal },
       );
+      let stop: string | null | undefined;
       for await (const event of stream) {
         if (event.type === 'content_block_delta' && event.delta.type === 'text_delta') {
           if (event.delta.text) yield event.delta.text;
+        } else if (event.type === 'message_delta') {
+          stop = event.delta.stop_reason ?? stop;
         }
       }
+      // Cut off at the token limit: what was written so far isn't the whole answer.
+      if (stop === 'max_tokens') throw new Error(`${model} stopped early: max_tokens`);
     },
   };
 }

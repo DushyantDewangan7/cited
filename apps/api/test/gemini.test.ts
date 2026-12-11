@@ -48,6 +48,30 @@ describe('geminiProvider', () => {
     expect(calls).toHaveLength(3);
   });
 
+  it('ends with an error when the model was cut off, after what it wrote', async () => {
+    const ai = {
+      models: {
+        async generateContentStream() {
+          return (async function* () {
+            yield { text: 'The flood deductible is ', candidates: [{}] };
+            yield { text: '2,500 per', candidates: [{ finishReason: 'MAX_TOKENS' }] };
+          })();
+        },
+      },
+    } as unknown as GoogleGenAI;
+    const provider = geminiProvider(ai, 'gemini-x');
+    const got: string[] = [];
+    const run = (async () => {
+      for await (const t of provider.stream(
+        { system: 's', prompt: 'p', maxTokens: 64 },
+        new AbortController().signal,
+      ))
+        got.push(t);
+    })();
+    await expect(run).rejects.toThrow(/MAX_TOKENS/);
+    expect(got.join('')).toBe('The flood deductible is 2,500 per');
+  });
+
   it('passes on errors that are not about the request shape', async () => {
     const ai = {
       models: {

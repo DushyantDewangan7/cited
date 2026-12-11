@@ -15,6 +15,8 @@ import { useDocuments } from '@/lib/documents';
 export default function Workspace() {
   const router = useRouter();
   const [user, setUser] = useState<UserDto | null>(null);
+  const [unreachable, setUnreachable] = useState(false);
+  const [attempt, setAttempt] = useState(0);
   const { docs, loadError, refresh } = useDocuments();
   const [scopeDocId, setScopeDocId] = useState<string | null>(null);
   const [selected, setSelected] = useState<Selected | null>(null);
@@ -29,13 +31,16 @@ export default function Workspace() {
     setReloadKey((k) => k + 1);
   }
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: attempt re-runs it on "Try again"
   useEffect(() => {
+    setUnreachable(false);
     api<UserDto>('/auth/me')
       .then(setUser)
       .catch((err) => {
         if (err instanceof ApiError && err.status === 401) router.replace('/login');
+        else setUnreachable(true);
       });
-  }, [router]);
+  }, [router, attempt]);
 
   async function signOut() {
     await api('/auth/logout', { method: 'POST' }).catch(() => undefined);
@@ -45,7 +50,16 @@ export default function Workspace() {
   if (!user) {
     return (
       <div className="grid min-h-screen place-items-center text-muted-foreground">
-        Opening your documents…
+        {unreachable ? (
+          <div className="flex flex-col items-center gap-3 text-center">
+            <p>Cited can't reach its server right now.</p>
+            <Button variant="outline" size="sm" onClick={() => setAttempt((n) => n + 1)}>
+              Try again
+            </Button>
+          </div>
+        ) : (
+          'Opening your documents…'
+        )}
       </div>
     );
   }

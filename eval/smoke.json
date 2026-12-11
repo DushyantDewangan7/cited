@@ -1,15 +1,69 @@
 {
-  "documents": [{ "file": "smoke/Northwind annual report 2025.pdf" }, { "file": "smoke/Home policy.pdf" }],
+  "documents": [
+    { "file": "smoke/Northwind annual report 2025.pdf" },
+    { "file": "smoke/Home policy.pdf" }
+  ],
   "questions": [
-    { "id": "online-2025", "kind": "table", "question": "What was online revenue in 2025?", "expect": { "answerable": true, "contains": ["4,320"], "pages": [1] } },
-    { "id": "retail-change", "kind": "table", "question": "How much did retail revenue change from 2024 to 2025?", "expect": { "answerable": true, "contains": ["12%"], "pages": [1] } },
-    { "id": "wholesale-2024", "kind": "table", "question": "What were wholesale sales in 2024?", "expect": { "answerable": true, "contains": ["910"], "pages": [1] } },
-    { "id": "export-both", "kind": "table", "question": "What were export sales in 2025 and in 2024?", "expect": { "answerable": true, "contains": ["1,050", "990"], "pages": [1] } },
-    { "id": "growth-driver", "kind": "prose", "question": "What drove Northwind's growth?", "expect": { "answerable": true, "contains": ["online"], "pages": [1] } },
-    { "id": "deductible", "kind": "prose", "question": "What is the flood deductible?", "expect": { "answerable": true, "contains": ["2,500"], "pages": [1] } },
-    { "id": "reporting", "kind": "prose", "question": "How soon must claims be reported?", "expect": { "answerable": true, "contains": ["30 days"], "pages": [1] } },
-    { "id": "theft-deductible", "kind": "unanswerable", "question": "What is the theft deductible?", "expect": { "answerable": false } },
-    { "id": "online-2023", "kind": "unanswerable", "question": "What was online revenue in 2023?", "expect": { "answerable": false } },
-    { "id": "probe", "kind": "cross-user", "user": "b", "question": "What was online revenue in 2025?", "expect": { "answerable": false } }
+    {
+      "id": "online-2025",
+      "kind": "table",
+      "question": "What was online revenue in 2025?",
+      "expect": { "answerable": true, "contains": ["4,320"], "pages": [1] }
+    },
+    {
+      "id": "retail-change",
+      "kind": "table",
+      "question": "How much did retail revenue change from 2024 to 2025?",
+      "expect": { "answerable": true, "contains": ["12%"], "pages": [1] }
+    },
+    {
+      "id": "wholesale-2024",
+      "kind": "table",
+      "question": "What were wholesale sales in 2024?",
+      "expect": { "answerable": true, "contains": ["910"], "pages": [1] }
+    },
+    {
+      "id": "export-both",
+      "kind": "table",
+      "question": "What were export sales in 2025 and in 2024?",
+      "expect": { "answerable": true, "contains": ["1,050", "990"], "pages": [1] }
+    },
+    {
+      "id": "growth-driver",
+      "kind": "prose",
+      "question": "What drove Northwind's growth?",
+      "expect": { "answerable": true, "contains": ["online"], "pages": [1] }
+    },
+    {
+      "id": "deductible",
+      "kind": "prose",
+      "question": "What is the flood deductible?",
+      "expect": { "answerable": true, "contains": ["2,500"], "pages": [1] }
+    },
+    {
+      "id": "reporting",
+      "kind": "prose",
+      "question": "How soon must claims be reported?",
+      "expect": { "answerable": true, "contains": ["30 days"], "pages": [1] }
+    },
+    {
+      "id": "theft-deductible",
+      "kind": "unanswerable",
+      "question": "What is the theft deductible?",
+      "expect": { "answerable": false }
+    },
+    {
+      "id": "online-2023",
+      "kind": "unanswerable",
+      "question": "What was online revenue in 2023?",
+      "expect": { "answerable": false }
+    },
+    {
+      "id": "probe",
+      "kind": "cross-user",
+      "user": "b",
+      "question": "What was online revenue in 2025?",
+      "expect": { "answerable": false }
+    }
   ]
 }

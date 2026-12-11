@@ -212,7 +212,7 @@ async function main(): Promise<void> {
   const outDir = join(dirname(specPath), 'results');
   mkdirSync(outDir, { recursive: true });
   const out = join(outDir, `${new Date().toISOString().replace(/[:.]/g, '-')}.json`);
-  writeFileSync(out, JSON.stringify({ base, summary, results }, null, 2));
+  writeFileSync(out, `${JSON.stringify({ base, summary, results }, null, 2)}\n`);
   console.log(`results: ${out}`);
   if (!args.includes('--keep')) {
     for (const session of Object.values(users)) {

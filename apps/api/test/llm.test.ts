@@ -1,6 +1,8 @@
 import { setTimeout as sleep } from 'node:timers/promises';
+import type Anthropic from '@anthropic-ai/sdk';
 import { describe, expect, it } from 'vitest';
 import {
+  anthropicCompatibleProvider,
   createLlmChain,
   type LlmProvider,
   LlmStalledError,
@@ -150,5 +152,30 @@ describe('createLlmChain', () => {
       firstTokenTimeoutMs: 1_000,
     });
     expect(await chain.complete(request)).toEqual({ text: 'glm says hello', model: 'glm' });
+  });
+});
+
+describe('anthropicCompatibleProvider', () => {
+  it('ends with an error when the model hit its token limit, after what it wrote', async () => {
+    const client = {
+      messages: {
+        stream: () =>
+          (async function* () {
+            yield { type: 'content_block_delta', delta: { type: 'text_delta', text: 'Cut ' } };
+            yield { type: 'content_block_delta', delta: { type: 'text_delta', text: 'off' } };
+            yield { type: 'message_delta', delta: { stop_reason: 'max_tokens' } };
+          })(),
+      },
+    } as unknown as Anthropic;
+    const got: string[] = [];
+    const run = (async () => {
+      for await (const t of anthropicCompatibleProvider(client, 'glm-x').stream(
+        request,
+        new AbortController().signal,
+      ))
+        got.push(t);
+    })();
+    await expect(run).rejects.toThrow(/max_tokens/);
+    expect(got.join('')).toBe('Cut off');
   });
 });

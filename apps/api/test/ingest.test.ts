@@ -442,6 +442,19 @@ describe('ingest pipeline', () => {
     expect((await agent.get(`/documents/${document.id}`)).body.latestVersion.status).toBe('ready');
   });
 
+  it('indexes a text file with a stray NUL byte past its first 8 KB', async () => {
+    const { app, deps } = await setup();
+    const { agent } = await signedIn(app, 'a@example.com');
+    const text = `${'Notes about the flood cover. '.repeat(400)}\u0000The deductible is 2,500.`;
+    const { document } = await upload(app, agent, Buffer.from(text, 'utf8'), 'notes.txt');
+    await processNextJob(deps, 'w');
+    const detail = await agent.get(`/documents/${document.id}`);
+    expect(detail.body.currentVersion?.status).toBe('ready');
+    const all = (await passages()).map((p) => p.content).join('');
+    expect(all).toContain('The deductible is 2,500.');
+    expect(all).not.toContain('\u0000');
+  });
+
   it('reports that there was nothing to do when the queue is empty', async () => {
     const { deps } = await setup();
     expect(await processNextJob(deps, 'w')).toBe(false);

@@ -120,6 +120,11 @@ export async function runIngest(deps: IngestDeps, job: IngestJob): Promise<'done
   };
 
   let parsed = await parseFile(file, target.mimeType, config.MAX_PDF_PAGES);
+  // Postgres text can't hold NUL characters; a stray one would fail the whole document.
+  parsed = {
+    ...parsed,
+    pages: parsed.pages.map((p) => ({ ...p, markdown: p.markdown.replaceAll('\u0000', '') })),
+  };
   let unread = { skipped: [] as number[], busy: [] as number[], unreadable: [] as number[] };
   if (target.mimeType.startsWith('application/pdf')) {
     const read = await transcribeHardPages({
