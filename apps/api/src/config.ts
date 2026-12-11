@@ -43,6 +43,9 @@ const schema = z.object({
   // Small helper jobs, rewriting follow-up questions and writing document overviews: the
   // quickest and cheapest models first.
   HELPER_CHAIN: z.string().min(1).default('gemini:gemini-3.5-flash-lite,glm:glm-5'),
+  // An overview is written in the background, often while other pages are being read: its
+  // models may take far longer to start than a person waiting on an answer would.
+  OVERVIEW_FIRST_TOKEN_TIMEOUT_MS: z.coerce.number().int().positive().default(45_000),
   // Scanned and table pages are read by Gemini, these models in order, comma separated.
   TRANSCRIBE_MODELS: z
     .string()

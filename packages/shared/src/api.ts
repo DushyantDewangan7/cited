@@ -88,9 +88,27 @@ export type DocumentVersionDto = {
   pageCount: number | null;
   parseReport: ParseReport | null;
   overview: DocumentOverview | null;
+  /**
+   * The overview is still being written: it can arrive after the version is ready. Absent from
+   * an API older than this field.
+   */
+  overviewPending?: boolean;
   createdAt: string;
   readyAt: string | null;
 };
+
+/**
+ * Whether a version's overview may still arrive, so the document list should keep checking:
+ * while the API says it is being written, for at most five minutes after the version became
+ * ready (longer than the overview may take; a job a killed worker left running says "pending"
+ * until a later run picks it up), or, from an API that doesn't say, for one minute.
+ */
+export function overviewComing(v: DocumentVersionDto, now: number): boolean {
+  if (v.overview) return false;
+  const age = v.readyAt === null ? 0 : now - Date.parse(v.readyAt);
+  if (v.overviewPending !== undefined) return v.overviewPending && age < 5 * 60_000;
+  return v.readyAt !== null && age < 60_000;
+}
 
 export type DocumentDto = {
   id: string;

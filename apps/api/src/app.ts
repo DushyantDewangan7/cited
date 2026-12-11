@@ -64,10 +64,12 @@ export function createApp(deps: AppDeps): Express {
   if (deps.config.WORKER_MODE) {
     app.post('/internal/events', async (_req, res) => {
       const started = Date.now();
-      // Lambda stops a run at 15 minutes; claim nothing in the last 5, so a job can finish.
+      // Lambda stops a run at 15 minutes; claim nothing in the last 5, so a job can finish, and
+      // start no overview that could still be running at 14.
       const processed = await drainQueue(deps, {
         workerId: `lambda-${started}`,
         stopAt: started + 10 * 60_000,
+        finishBy: started + 14 * 60_000,
       });
       res.json({ processed });
     });

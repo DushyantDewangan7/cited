@@ -12,12 +12,13 @@ const WAIT_FOR_DUE_MS = 3 * 60_000;
 /**
  * One run of the serverless worker: takes back jobs a crashed or timed-out run left behind,
  * then processes ready jobs until none is left, staying up for a retry due within a few
- * minutes. Claims nothing after `stopAt`, so the job in hand can finish before Lambda's limit.
- * Returns how many jobs it processed.
+ * minutes. Claims nothing after `stopAt`, so the job in hand can finish before Lambda's limit;
+ * `finishBy` is that limit, which a job's overview must not run past. Returns how many jobs it
+ * processed.
  */
 export async function drainQueue(
   deps: IngestDeps,
-  opts: { workerId: string; stopAt: number },
+  opts: { workerId: string; stopAt: number; finishBy?: number },
 ): Promise<number> {
   // Files a delete couldn't remove: nothing else retries them between requests on Lambda.
   await sweepFiles(deps.db, deps.store).catch((err) =>
@@ -29,7 +30,8 @@ export async function drainQueue(
   );
   let processed = 0;
   while (Date.now() < opts.stopAt) {
-    if (await processNextJob(deps, opts.workerId)) {
+    const run = opts.finishBy ? { finishBy: opts.finishBy } : {};
+    if (await processNextJob(deps, opts.workerId, run)) {
       processed++;
       continue;
     }

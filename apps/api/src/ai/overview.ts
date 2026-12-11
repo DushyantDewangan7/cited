@@ -1,11 +1,19 @@
 import type { DocumentOverview } from '@cited/shared';
 import { z } from 'zod';
-import type { Llm } from './llm';
+import { createLlmChain, type Llm, type LlmProvider } from './llm';
 
 /** Writes a short overview of a document for someone who hasn't read it. */
 export interface DocumentDescriber {
-  /** Null when no usable overview came back; indexing never depends on it. */
-  describe(doc: { title: string; text: string }): Promise<DocumentOverview | null>;
+  /**
+   * Null when no usable overview came back; indexing never depends on it. `stillWanted` is asked
+   * before every attempt: false (the document was deleted) ends it before its text is sent again.
+   * `deadline` (epoch ms) is when the indexing run must be over: no attempt starts too close to it,
+   * and one still running then is stopped.
+   */
+  describe(
+    doc: { title: string; text: string },
+    opts?: { stillWanted?: () => Promise<boolean>; deadline?: number },
+  ): Promise<DocumentOverview | null>;
 }
 
 export const OVERVIEW_SYSTEM = `You describe a document for someone who hasn't read it.
@@ -53,24 +61,98 @@ export function parseOverview(reply: string): DocumentOverview | null {
   };
 }
 
-export function createDescriber(llm: Llm): DocumentDescriber {
+/** Resolves after `ms`, or rejects as soon as `signal` aborts. */
+function pause(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal.aborted) {
+      reject(signal.reason);
+      return;
+    }
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(signal.reason);
+    };
+    const timer = setTimeout(() => {
+      signal.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    signal.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
+// No attempt starts with less time than this left in its budget or before the run's deadline.
+const MIN_ATTEMPT_MS = 15_000;
+
+/**
+ * Writes overviews with `llm`. Overviews are written while the worker reads other documents'
+ * page images, when the models can be slow or briefly rate-limited, so a failed attempt is tried
+ * once more after a pause. `budgetMs` bounds both attempts, so the indexing job always ends.
+ */
+export function createDescriber(
+  llm: Llm,
+  opts: { pauseMs?: number; budgetMs?: number } = {},
+): DocumentDescriber {
+  const pauseMs = opts.pauseMs ?? 20_000;
+  const budgetMs = opts.budgetMs ?? 150_000;
   return {
-    async describe({ title, text }) {
+    async describe({ title, text }, { stillWanted, deadline } = {}) {
       const name = title.replace(/["<>\n]/g, ' ');
       // The document can't close its own tag to put text outside it.
       const body = text.replace(/<\/?document/gi, '‹document');
+      const ends = Math.min(Date.now() + budgetMs, deadline ?? Number.POSITIVE_INFINITY);
+      const stop = new AbortController();
+      const timer = setTimeout(
+        () => stop.abort(new Error('overview time is up')),
+        Math.max(0, ends - Date.now()),
+      );
       try {
-        const { text: reply } = await llm.complete({
-          system: OVERVIEW_SYSTEM,
-          prompt: `<document title="${name}">\n${body}\n</document>`,
-          maxTokens: 1024,
-          // An overview that stalls must not hold its indexing job open.
-          signal: AbortSignal.timeout(60_000),
-        });
-        return parseOverview(reply);
-      } catch {
+        for (let attempt = 1; attempt <= 2; attempt++) {
+          try {
+            if (attempt > 1) await pause(pauseMs, stop.signal);
+            if (ends - Date.now() < MIN_ATTEMPT_MS) return null;
+            if (stillWanted && !(await stillWanted())) return null;
+            const { text: reply } = await llm.complete({
+              system: OVERVIEW_SYSTEM,
+              prompt: `<document title="${name}">\n${body}\n</document>`,
+              maxTokens: 1024,
+              signal: stop.signal,
+            });
+            const overview = parseOverview(reply);
+            if (overview) return overview;
+          } catch {
+            if (stop.signal.aborted) return null;
+          }
+        }
         return null;
+      } finally {
+        clearTimeout(timer);
       }
     },
   };
+}
+
+/**
+ * The describer the app runs: the helper models, each given `firstTokenTimeoutMs` to start (a
+ * background job can wait far longer than a person), with a rate-limited model benched only until
+ * the second try, so that try can ask it again. The budget covers both tries on every model.
+ */
+export function createOverviewDescriber(
+  providers: LlmProvider[],
+  opts: {
+    firstTokenTimeoutMs: number;
+    stallTimeoutMs: number;
+    pauseMs?: number;
+    onSkip?: (providerId: string, reason: string) => void;
+  },
+): DocumentDescriber {
+  const pauseMs = opts.pauseMs ?? 20_000;
+  const llm = createLlmChain(providers, {
+    firstTokenTimeoutMs: opts.firstTokenTimeoutMs,
+    stallTimeoutMs: opts.stallTimeoutMs,
+    cooldownMs: Math.max(0, pauseMs - 1_000),
+    ...(opts.onSkip ? { onSkip: opts.onSkip } : {}),
+  });
+  // Two tries on every model, the pause between them, and time to write the reply.
+  const budgetMs = 2 * providers.length * opts.firstTokenTimeoutMs + pauseMs + 30_000;
+  return createDescriber(llm, { pauseMs, budgetMs });
 }

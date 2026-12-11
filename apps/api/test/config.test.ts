@@ -17,6 +17,7 @@ describe('loadConfig', () => {
     expect(c.GEMINI_EMBEDDING_MODEL).toBe('gemini-embedding-001');
     expect(c.LLM_CHAIN).toBe('gemini:gemini-3.5-flash-lite,glm:glm-5,gemini:gemini-3.8-flash');
     expect(c.LLM_FIRST_TOKEN_TIMEOUT_MS).toBe(15_000);
+    expect(c.OVERVIEW_FIRST_TOKEN_TIMEOUT_MS).toBe(45_000);
     expect(c.COOKIE_SECURE).toBe(false);
     expect(c.RUN_WORKER).toBe(true);
     expect(c.SESSION_DAYS).toBe(7);

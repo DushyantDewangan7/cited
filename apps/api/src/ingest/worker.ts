@@ -53,10 +53,18 @@ export async function claimJob(db: Db, workerId: string): Promise<IngestJob | nu
     : null;
 }
 
-/** Runs one job if there is one. Returns false when the queue had nothing ready. */
-export async function processNextJob(deps: IngestDeps, workerId: string): Promise<boolean> {
-  const job = await claimJob(deps.db, workerId);
-  if (!job) return false;
+/**
+ * Runs one job if there is one. Returns false when the queue had nothing ready. `finishBy` is
+ * when the run must be over (a Lambda run's limit).
+ */
+export async function processNextJob(
+  deps: IngestDeps,
+  workerId: string,
+  opts: { finishBy?: number } = {},
+): Promise<boolean> {
+  const claimed = await claimJob(deps.db, workerId);
+  if (!claimed) return false;
+  const job: IngestJob = opts.finishBy ? { ...claimed, finishBy: opts.finishBy } : claimed;
   const started = Date.now();
   // Every job update below applies only while this worker still holds the job.
   const mine = and(eq(jobs.id, job.id), eq(jobs.lockedBy, workerId));

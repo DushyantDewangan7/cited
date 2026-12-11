@@ -12,7 +12,7 @@ import {
   type LlmProvider,
   parseChain,
 } from './ai/llm';
-import { createDescriber } from './ai/overview';
+import { createOverviewDescriber } from './ai/overview';
 import { createRewriter } from './ai/rewrite';
 import { type AppDeps, createApp } from './app';
 import { loadConfig } from './config';
@@ -78,7 +78,15 @@ const helper =
         onSkip,
       })
     : null;
-const describer = helper ? createDescriber(helper) : null;
+// The same models for overviews, with the long start a background job can afford.
+const describer =
+  helperProviders.length > 0
+    ? createOverviewDescriber(helperProviders, {
+        firstTokenTimeoutMs: config.OVERVIEW_FIRST_TOKEN_TIMEOUT_MS,
+        stallTimeoutMs: config.LLM_STALL_TIMEOUT_MS,
+        onSkip,
+      })
+    : null;
 
 // Files on the local disk, or (serverless) in a private S3 bucket with direct browser uploads.
 let files: Pick<AppDeps, 'store' | 'staging'>;

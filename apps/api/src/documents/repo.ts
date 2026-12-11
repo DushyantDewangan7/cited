@@ -1,5 +1,5 @@
 import type { DeletionReceiptDto, DocumentDto, DocumentVersionDto } from '@cited/shared';
-import { and, count, desc, eq, inArray, sql } from 'drizzle-orm';
+import { and, count, desc, eq, getTableColumns, inArray, sql } from 'drizzle-orm';
 import { redactAnswers } from '../chat/repo';
 import {
   chunks,
@@ -14,7 +14,20 @@ import type { Tx } from '../db/withUser';
 // Every function here runs inside withUser(): row-level security limits it to the caller's rows.
 
 type DocRow = typeof documents.$inferSelect;
-type VersionRow = typeof documentVersions.$inferSelect;
+type VersionRow = typeof documentVersions.$inferSelect & { overviewPending?: boolean };
+
+// The overview is written last, by the version's indexing job: while that job is queued or
+// running and no overview is stored, one may still come. The jobs table has no row-level
+// security; the subquery reads only the jobs of versions the caller can see. Columns are
+// written out with their tables: drizzle leaves them bare in a select list, and a bare "id"
+// inside the subquery would mean jobs.id.
+const versionColumns = {
+  ...getTableColumns(documentVersions),
+  overviewPending: sql<boolean>`(document_versions.summary is null and exists (
+    select 1 from jobs
+    where jobs.version_id = document_versions.id and jobs.status in ('queued', 'running')
+  ))`,
+};
 
 export function versionDto(v: VersionRow): DocumentVersionDto {
   return {
@@ -32,6 +45,7 @@ export function versionDto(v: VersionRow): DocumentVersionDto {
     overview: v.summary
       ? { summary: v.summary, topics: v.topics ?? [], questions: v.suggestedQuestions ?? [] }
       : null,
+    ...(v.overviewPending === undefined ? {} : { overviewPending: v.overviewPending }),
     createdAt: v.createdAt.toISOString(),
     readyAt: v.readyAt?.toISOString() ?? null,
   };
@@ -131,7 +145,7 @@ export async function listDocuments(tx: Tx): Promise<DocumentDto[]> {
   const docs = await tx.select().from(documents).orderBy(desc(documents.updatedAt));
   if (docs.length === 0) return [];
   const versions = await tx
-    .select()
+    .select(versionColumns)
     .from(documentVersions)
     .where(
       inArray(
@@ -152,7 +166,7 @@ export async function getDocument(tx: Tx, id: string): Promise<DocumentDto | nul
   const [doc] = await tx.select().from(documents).where(eq(documents.id, id));
   if (!doc) return null;
   const versions = await tx
-    .select()
+    .select(versionColumns)
     .from(documentVersions)
     .where(eq(documentVersions.documentId, id));
   return documentDto(doc, versions, true);

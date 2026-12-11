@@ -24,6 +24,8 @@ export type IngestJob = {
   attempts: number;
   /** The worker holding the job. Writes are allowed only while it still holds it. */
   lockedBy: string;
+  /** When the run must be over (a Lambda run's limit): the overview starts nothing it can't finish. */
+  finishBy?: number;
 };
 
 /** Another worker took the job over (this run was too slow), so this run must not write. */
@@ -261,17 +263,20 @@ async function describeVersion(
   vectors: number[][],
 ): Promise<void> {
   const { db, describer, embedder, config } = deps;
+  if (!describer) return;
   // A document deleted meanwhile (its job row cascades away) gets no overview: its text goes
-  // to no model after the delete.
-  const [held] = await db
-    .select({ id: jobs.id })
-    .from(jobs)
-    .where(and(eq(jobs.id, job.id), eq(jobs.lockedBy, job.lockedBy)));
-  if (!held || !describer) return;
-  const overview = await describer.describe({
-    title: target.filename,
-    text: overviewText(drafts),
-  });
+  // to no model after the delete. The describer asks before each of its tries.
+  const stillHeld = async () => {
+    const [held] = await db
+      .select({ id: jobs.id })
+      .from(jobs)
+      .where(and(eq(jobs.id, job.id), eq(jobs.lockedBy, job.lockedBy)));
+    return held !== undefined;
+  };
+  const overview = await describer.describe(
+    { title: target.filename, text: overviewText(drafts) },
+    { stillWanted: stillHeld, ...(job.finishBy ? { deadline: job.finishBy } : {}) },
+  );
   if (!overview) {
     log.warn('overview_skipped', { versionId: target.id });
     return;
