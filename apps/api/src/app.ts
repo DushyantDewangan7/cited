@@ -6,6 +6,7 @@ import type { QueryRewriter } from './ai/rewrite';
 import { authRouter } from './auth/routes';
 import type { Config } from './config';
 import type { Db } from './db/client';
+import { documentsRouter } from './documents/routes';
 import type { FileStore } from './files/store';
 import { errorHandler, notFound } from './http/errors';
 import { originCheck } from './http/origin';
@@ -40,6 +41,7 @@ export function createApp(deps: AppDeps): Express {
   });
 
   app.use('/auth', authRouter(deps));
+  app.use('/documents', documentsRouter(deps));
 
   app.use(notFound);
   app.use(errorHandler);

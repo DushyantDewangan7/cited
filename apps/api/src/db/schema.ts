@@ -1,5 +1,6 @@
 // Drizzle definitions mirroring db/migrations/0002_schema.sql. The generated `chunks.tsv`
 // column is left out on purpose: it is only read by raw SQL in retrieval.
+import type { ParseReport, VersionStatus } from '@cited/shared';
 import {
   bigint,
   integer,
@@ -11,26 +12,9 @@ import {
   vector,
 } from 'drizzle-orm/pg-core';
 
+export type { ParseReport, VersionStatus };
+
 const createdAt = () => timestamp('created_at', { withTimezone: true }).notNull().defaultNow();
-
-export type VersionStatus =
-  | 'queued'
-  | 'reading'
-  | 'transcribing'
-  | 'embedding'
-  | 'ready'
-  | 'failed'
-  | 'superseded';
-
-export type ParseReport = {
-  pages: number | null;
-  textPages: number;
-  transcribedPages: number;
-  unreadablePages: number[];
-  skippedPages: number[];
-  tables: number;
-  chunks: number;
-};
 
 export const users = pgTable('users', {
   id: uuid('id').primaryKey().defaultRandom(),
