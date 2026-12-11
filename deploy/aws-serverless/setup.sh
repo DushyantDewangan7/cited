@@ -1,9 +1,13 @@
 #!/usr/bin/env bash
-# Creates Cited's serverless AWS backend. Run it in AWS CloudShell (it has the AWS CLI, Docker and
-# your console sign-in, so no access keys are created anywhere):
+# Creates Cited's serverless AWS backend. Run it in AWS CloudShell, or on your own machine (Linux,
+# macOS, or Git Bash on Windows) with Docker, Python 3 and the AWS CLI v2 signed in through
+# `aws login` (your console sign-in; no access keys are created anywhere):
 #
 #   git clone https://github.com/DushyantDewangan7/cited.git && cd cited/deploy/aws-serverless
 #   bash setup.sh            # add --reset to type the keys again
+#
+# Region: Sydney (ap-southeast-2) by default, beside the web app on Amplify and the Neon database.
+# Set REGION=... to use another.
 #
 # What it creates, all named "cited" (nothing runs, and almost nothing is billed, while idle):
 #   - settings and keys, encrypted in SSM Parameter Store under /cited-sls/
@@ -11,7 +15,8 @@
 #   - an ECR repository with the API image, built here from the GitHub repository
 #   - an IAM role for the functions: their logs, the bucket, and starting the worker
 #   - two Lambda functions from that image: cited-api (with a public HTTPS address that streams
-#     answers) and cited-worker (indexing, started by the API when there is work)
+#     answers, and answers only the web app, which sends a secret) and cited-worker (indexing,
+#     started by the API when there is work)
 #   - 7-day log retention and an AWS Budgets alert at 5 USD a month (credits excluded)
 # No VPC, NAT gateway, load balancer or always-on server. Running it again reuses what exists.
 # The database is a Neon project (free tier, sleeps when idle); create it first and have its
@@ -40,6 +45,10 @@ if ! has_param GEMINI_API_KEY || [ "$RESET" = 1 ]; then
 else
   echo "Keys already stored (run with --reset to replace them)."
 fi
+# The secret the web app's proxy sends: the API's address is public, and answers only it.
+if ! has_param PROXY_SECRET || [ "$RESET" = 1 ]; then
+  put_param PROXY_SECRET SecureString "$(openssl rand -hex 32)"
+fi
 
 if ! has_param MIGRATION_DATABASE_URL || [ "$RESET" = 1 ]; then
   echo "Paste the Neon connection string: Neon console > your project > Connect,"
@@ -52,7 +61,7 @@ if ! has_param MIGRATION_DATABASE_URL || [ "$RESET" = 1 ]; then
   # The owner's direct connection runs migrations (they take an advisory lock, which a pooled
   # connection can't hold). The app connects as its own role through Neon's pooler: a new
   # role password, generated here and never shown.
-  urls=$(NEON="$neon" PASS="$(openssl rand -hex 24)" python3 - <<'PY'
+  urls=$(NEON="$neon" PASS="$(openssl rand -hex 24)" py - <<'PY'
 import os, urllib.parse as u
 p = u.urlsplit(os.environ["NEON"])
 q = dict(u.parse_qsl(p.query))
@@ -69,13 +78,13 @@ print(owner)
 print(app)
 PY
 )
-  put_param MIGRATION_DATABASE_URL SecureString "$(sed -n 1p <<<"$urls")"
-  put_param DATABASE_URL SecureString "$(sed -n 2p <<<"$urls")"
+  put_param MIGRATION_DATABASE_URL SecureString "$(sed -n 1p <<<"$urls" | tr -d '\r')"
+  put_param DATABASE_URL SecureString "$(sed -n 2p <<<"$urls" | tr -d '\r')"
   unset neon urls
 fi
 
 if ! has_param APP_ORIGIN || [ "$RESET" = 1 ]; then
-  read -rp "Web app address on Vercel, e.g. https://cited.vercel.app (Enter if not deployed yet): " origin
+  read -rp "Web app address, e.g. https://cited.amplify.app (Enter if not deployed yet): " origin
   origin="${origin%/}"
   case "$origin" in
     "") origin="https://example.invalid" ;;
@@ -121,7 +130,7 @@ aws ecr put-lifecycle-policy --repository-name "$ECR_REPO" --lifecycle-policy-te
 }' >/dev/null
 
 # ---------------------------------------------------------------------------------------------
-say "4/9 Build the API image from ${REPO_URL} (${REF})"
+say "4/9 Build the API image from ${REPO_URL} (${REF}) and migrate the database"
 build_and_push
 
 # ---------------------------------------------------------------------------------------------
@@ -156,15 +165,15 @@ create_or_update() {
   if aws lambda get-function --function-name "$fn" >/dev/null 2>&1; then
     update_code "$fn"
     aws lambda update-function-configuration --function-name "$fn" --role "$ROLE_ARN" \
-      --memory-size "$memory" --timeout "$timeout" --environment "file://$env" >/dev/null
+      --memory-size "$memory" --timeout "$timeout" --environment "$(fileurl "$env")" >/dev/null
     aws lambda wait function-updated-v2 --function-name "$fn"
   else
     # A brand-new role takes a little while before Lambda may use it.
     for attempt in 1 2 3 4 5 6 7 8; do
       if aws lambda create-function --function-name "$fn" --package-type Image \
-        --code ImageUri="$IMAGE" --role "$ROLE_ARN" --architectures x86_64 \
-        --memory-size "$memory" --timeout "$timeout" --environment "file://$env" \
-        >/dev/null 2>"$err"; then
+        --code ImageUri="$IMAGE" --image-config "$IMAGE_CONFIG" --role "$ROLE_ARN" \
+        --architectures x86_64 --memory-size "$memory" --timeout "$timeout" \
+        --environment "$(fileurl "$env")" >/dev/null 2>"$err"; then
         break
       fi
       if ! grep -q "cannot be assumed" "$err" || [ "$attempt" = 8 ]; then
@@ -180,6 +189,19 @@ create_or_update() {
 }
 create_or_update "$WORKER_FN" worker 2048 900
 create_or_update "$API_FN" api 1024 120
+
+# A ceiling on spend: at most this many copies of each function run at once. A new account's
+# quota is often 10 runs in all, which already caps it and leaves nothing to reserve.
+quota=$(aws lambda get-account-settings --query AccountLimit.ConcurrentExecutions --output text)
+if [ "${quota:-0}" -ge 100 ] 2>/dev/null; then
+  aws lambda put-function-concurrency --function-name "$API_FN" \
+    --reserved-concurrent-executions 10 >/dev/null
+  aws lambda put-function-concurrency --function-name "$WORKER_FN" \
+    --reserved-concurrent-executions 2 >/dev/null
+  echo "At most 10 API and 2 worker runs at once."
+else
+  echo "This account runs at most ${quota} functions at once, which caps spend already."
+fi
 
 # ---------------------------------------------------------------------------------------------
 say "7/9 Public HTTPS address for the API (answers stream through it)"
@@ -199,6 +221,7 @@ if ! grep -q '"public-url-invoke"' <<<"$policy"; then
 fi
 API_URL=$(aws lambda get-function-url-config --function-name "$API_FN" \
   --query FunctionUrl --output text)
+API_URL="${API_URL%/}"
 
 # ---------------------------------------------------------------------------------------------
 say "8/9 Logs kept for 7 days"
@@ -211,6 +234,7 @@ done
 say "9/9 Budget alert: email when spend passes ${BUDGET_USD} USD a month"
 if ! aws budgets describe-budget --account-id "$ACCOUNT" --budget-name cited-sls >/dev/null 2>&1; then
   read -rp "Email for budget alerts: " alert_email
+  # A budget that can't be created mustn't stop the last steps being printed.
   aws budgets create-budget --account-id "$ACCOUNT" --budget "{
     \"BudgetName\": \"cited-sls\", \"BudgetType\": \"COST\", \"TimeUnit\": \"MONTHLY\",
     \"BudgetLimit\": { \"Amount\": \"${BUDGET_USD}\", \"Unit\": \"USD\" },
@@ -219,17 +243,19 @@ if ! aws budgets describe-budget --account-id "$ACCOUNT" --budget-name cited-sls
     { \"Notification\": { \"NotificationType\": \"ACTUAL\", \"ComparisonOperator\": \"GREATER_THAN\",
         \"Threshold\": 80, \"ThresholdType\": \"PERCENTAGE\" },
       \"Subscribers\": [ { \"SubscriptionType\": \"EMAIL\", \"Address\": \"${alert_email}\" } ] }
-  ]"
+  ]" || echo "Couldn't create the budget alert; add one in the Billing console."
 fi
 
 say "Done"
 cat <<EOF
 API address:  ${API_URL}
 
-Next:
-  1. In Vercel, set the environment variable API_INTERNAL_URL to the address above
-     (no trailing slash) and deploy the web app (root directory apps/web).
-  2. If you didn't give the Vercel address yet:  bash update.sh --origin https://<project>.vercel.app
+Next, in the Amplify console (app "cited" > Environment variables, environment production):
+  1. API_INTERNAL_URL = ${API_URL}
+  2. PROXY_SECRET     = the secret this printed nowhere; to copy it, run
+       MSYS_NO_PATHCONV=1 aws ssm get-parameter --region ${REGION} --name ${PREFIX}/PROXY_SECRET --with-decryption --query Parameter.Value --output text
+  Then deploy the web app again (Deployments > Create deployment).
+  If you didn't give the web address yet:  bash update.sh --origin https://<app>.amplify.app
 Later:
   Deploy main again:   bash update.sh
   Remove everything:   bash teardown.sh

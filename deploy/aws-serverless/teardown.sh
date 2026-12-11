@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Removes everything setup.sh created: the functions and their address, the role, the image
 # repository, the bucket with every document in it, the settings and keys, the logs and the
-# budget. The Neon database and the Vercel project are not touched: delete them in their own
-# consoles. Run in AWS CloudShell from cited/deploy/aws-serverless.
+# budget. The Neon database and the Amplify app are not touched: delete them in their own
+# consoles. Run from cited/deploy/aws-serverless, in AWS CloudShell or wherever setup.sh ran.
 set -euo pipefail
 cd "$(dirname "$0")"
 # shellcheck source=lib.sh
@@ -32,14 +32,19 @@ if aws s3api head-bucket --bucket "$BUCKET" >/dev/null 2>&1; then
   # Versioning is never turned on, but remove any versions and markers in case it was.
   versions=$(aws s3api list-object-versions --bucket "$BUCKET" --output json \
     --query '{Objects: [Versions[].{Key: Key, VersionId: VersionId}, DeleteMarkers[].{Key: Key, VersionId: VersionId}][] }' 2>/dev/null || true)
-  if [ -n "$versions" ] && [ "$(jq '.Objects | length' <<<"$versions" 2>/dev/null || echo 0)" -gt 0 ]; then
-    aws s3api delete-objects --bucket "$BUCKET" --delete "$versions" >/dev/null || true
+  count=$(py -c 'import json, sys; print(len((json.load(sys.stdin) or {}).get("Objects") or []))' \
+    <<<"${versions:-null}" 2>/dev/null || echo 0)
+  if [ "${count:-0}" -gt 0 ] 2>/dev/null; then
+    printf '%s' "$versions" >"$WORK/versions.json"
+    aws s3api delete-objects --bucket "$BUCKET" --delete "$(fileurl "$WORK/versions.json")" \
+      >/dev/null || true
   fi
   aws s3api delete-bucket --bucket "$BUCKET"
 fi
 
 say "Settings and keys"
-for name in GEMINI_API_KEY GLM_PROXY_URL GLM_PROXY_KEY DATABASE_URL MIGRATION_DATABASE_URL APP_ORIGIN; do
+for name in GEMINI_API_KEY GLM_PROXY_URL GLM_PROXY_KEY DATABASE_URL MIGRATION_DATABASE_URL \
+  APP_ORIGIN PROXY_SECRET; do
   aws ssm delete-parameter --name "${PREFIX}/${name}" 2>/dev/null || true
 done
 
@@ -51,4 +56,4 @@ done
 say "Budget"
 aws budgets delete-budget --account-id "$ACCOUNT" --budget-name cited-sls 2>/dev/null || true
 
-say "Done. Delete the Neon project and the Vercel project in their consoles to finish."
+say "Done. Delete the Neon project and the Amplify app in their consoles to finish."
