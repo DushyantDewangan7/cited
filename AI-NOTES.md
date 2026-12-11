@@ -70,3 +70,26 @@ caught these. Each became a rule in `CLAUDE.md`.
   log line printed the query. Fixed with `describeError()`, which keeps only the database's own
   code and message, plus a test that fails if a parameter value reaches the log. CLAUDE.md
   rule 3 now names this case.
+
+## 2026-12-11: thin-slice checkpoint (end of M3), live on Gemini and GLM
+
+Generated test report: a prose page and a segment-results table drawn as positioned columns.
+
+| Question | Result before fixes | After |
+| --- | --- | --- |
+| What drove revenue growth, and what dividend is proposed? | Correct, both claims cited (Gemini 3.8 Flash); quote cut at a PDF line break: "...which now makes up" | Quote is the whole sentence |
+| What was Online segment revenue in 2025 and 2024? | Correct figures (4,320 / 2,960), but the citation quoted the header row "Segment 2025 2024 Change" | Quotes the row "Online 4,320 2,960 46%" |
+| Who won the football world cup in 2022? | Refused by the similarity gate, no model call | Same |
+
+- **Quotes cut at line ends.** The verifier split passages on every newline; PDF text breaks
+  sentences at each visual line. Prose lines now join when the line is long (8+ words) without
+  closing punctuation; short lines (titles) and figure-heavy lines (table rows) stay separate.
+  The first version of the fix glued a title onto the next sentence; a test caught it.
+- **Header row quoted instead of the data row.** Years in the question ("2025", "2024") matched
+  the header as strongly as the real figures matched the row. Years now weigh less than other
+  numbers. The first test written for this passed by accident (its sentence lacked the word
+  "segment" that caused the tie); it was rewritten with the model's exact sentence and failed.
+- **Gemini free tier is slow and uneven:** 0.5 s (3.5 Flash-Lite) to 8.5 s (3.8 Flash) to an
+  intermittent error; GLM-5 answered in about 2 s. The fallback chain handled every case.
+- **Tables:** this table extracted cleanly as text rows, so the parse report says 0 tables
+  (they aren't markdown tables yet). Merged cells, multi-line cells and scans need M5.

@@ -9,6 +9,18 @@ function numbers(group: string): number[] {
   return group.split(/[,;]/).map((s) => Number(s.trim()));
 }
 
+/**
+ * Where a quote sits in a passage, allowing any whitespace between its words: quotes join a
+ * PDF's wrapped lines with spaces, while the passage keeps the line breaks.
+ */
+export function locateQuote(text: string, quote: string): { start: number; end: number } | null {
+  const words = quote.trim().split(/\s+/).filter(Boolean);
+  if (words.length === 0) return null;
+  const pattern = words.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('\\s+');
+  const match = new RegExp(pattern).exec(text);
+  return match ? { start: match.index, end: match.index + match[0].length } : null;
+}
+
 /** The answer as a reader sees it: the same text with every [n] marker removed. */
 export function stripMarkers(text: string): string {
   return text.replace(MARKERS_GLOBAL, '');

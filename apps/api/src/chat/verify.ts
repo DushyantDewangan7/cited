@@ -36,12 +36,47 @@ function numbers(text: string): string[] {
   );
 }
 
-/** Passage sentences and table rows: the units a quote is taken from. */
+/** A line that reads like a table row: pipes, or mostly figures ("Online 4,320 2,960 46%"). */
+function isTableLine(line: string): boolean {
+  if (line.trim().startsWith('|')) return true;
+  const tokens = line.trim().split(/\s+/);
+  const figures = tokens.filter((t) => /\d/.test(t)).length;
+  return tokens.length > 0 && figures / tokens.length >= 0.3;
+}
+
+/**
+ * Passage sentences and table rows: the units a quote is taken from. PDF text breaks sentences
+ * at the end of each visual line, so prose lines are joined first; table rows stay on their own.
+ */
 function sentencesOf(text: string): string[] {
-  return text
-    .split(/(?<=[.!?])\s+|\n+/)
-    .map((s) => s.trim())
-    .filter(Boolean);
+  const units: string[] = [];
+  let prose = '';
+  let continues = false;
+  const flush = () => {
+    units.push(...prose.split(/(?<=[.!?])\s+/));
+    prose = '';
+  };
+  for (const raw of text.split('\n')) {
+    const line = raw.trim();
+    if (!line || isTableLine(line) || /^#{1,6}\s/.test(line)) {
+      flush();
+      if (line) units.push(line.replace(/^#{1,6}\s+/, ''));
+      continues = false;
+      continue;
+    }
+    // Only a long line without closing punctuation wraps into the next; short ones are titles.
+    if (!continues) flush();
+    prose = prose ? `${prose} ${line}` : line;
+    continues = line.split(/\s+/).length >= 8 && !/[.!?:]$/.test(line);
+  }
+  flush();
+  return units.map((s) => s.trim()).filter(Boolean);
+}
+
+/** Years say little about which row holds an answer; the other figures say a lot. */
+function numberWeight(n: string): number {
+  const value = Number(n);
+  return Number.isInteger(value) && value >= 1900 && value <= 2100 ? 1 : 3;
 }
 
 /**
@@ -67,7 +102,7 @@ function support(claim: string, passage: string): { ok: boolean; quote: string }
     const sw = words(sentence);
     let score = 0;
     for (const w of claimWords) if (sw.has(w)) score++;
-    for (const n of numbers(claim)) if (numbers(sentence).includes(n)) score += 2;
+    for (const n of numbers(claim)) if (numbers(sentence).includes(n)) score += numberWeight(n);
     if (score > bestScore) {
       bestScore = score;
       best = sentence;

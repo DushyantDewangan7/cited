@@ -1,5 +1,6 @@
 'use client';
 
+import { locateQuote } from '@cited/shared';
 import { ExternalLink, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import type { Selected } from '@/lib/chat';
@@ -50,7 +51,7 @@ export function SourcePanel({
   const plain = (t: string) => t.replace(/^#{1,6}\s+/gm, '');
   const text = plain(s.text);
   const quote = s.quote ? plain(s.quote) : null;
-  const at = quote ? text.indexOf(quote) : -1;
+  const found = quote ? locateQuote(text, quote) : null;
   const fileUrl = `/api/documents/${s.documentId}/versions/${s.versionId}/file${s.pageStart ? `#page=${s.pageStart}` : ''}`;
 
   return (
@@ -72,11 +73,13 @@ export function SourcePanel({
       {s.note && <p className="mx-5 mt-3 rounded-md bg-muted px-3 py-2 text-[0.8rem]">{s.note}</p>}
       <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
         <blockquote className="whitespace-pre-wrap font-serif text-[1rem] leading-[1.75] text-ink-soft">
-          {at >= 0 && quote ? (
+          {found ? (
             <>
-              {text.slice(0, at)}
-              <mark className="highlight-mark text-foreground">{quote}</mark>
-              {text.slice(at + quote.length)}
+              {text.slice(0, found.start)}
+              <mark className="highlight-mark text-foreground">
+                {text.slice(found.start, found.end)}
+              </mark>
+              {text.slice(found.end)}
             </>
           ) : (
             text

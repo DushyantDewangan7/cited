@@ -86,6 +86,30 @@ describe('verifyAnswer', () => {
     expect(result.blocks.map((b) => b.citations)).toEqual([[1], [1]]);
   });
 
+  it('quotes the whole sentence when the PDF wrapped it across lines', () => {
+    const report = passage(
+      'Revenue grew 9 percent to 24.9 million, driven by the online channel, which now makes up\n17 percent of sales. Operating margin improved to 11.2 percent.',
+    );
+    const result = verifyAnswer(
+      'Growth was driven by the online channel, which makes up 17 percent of sales [1].',
+      [report],
+    );
+    expect(result.citations[0]?.citedText).toBe(
+      'Revenue grew 9 percent to 24.9 million, driven by the online channel, which now makes up 17 percent of sales.',
+    );
+  });
+
+  it('quotes the table row holding the figures, not the header with the years', () => {
+    const table = passage(
+      'Segment 2025 2024 Change\nRetail stores 12,400 11,800 5%\nOnline 4,320 2,960 46%\nTotal 24,870 23,660 5%',
+    );
+    const result = verifyAnswer(
+      'In thousands, Online segment revenue was 4,320 in 2025 and 2,960 in 2024 [1].',
+      [table],
+    );
+    expect(result.citations[0]?.citedText).toBe('Online 4,320 2,960 46%');
+  });
+
   it('numbers citations in order of first use across passages', () => {
     const theft = passage('Theft of belongings is covered up to 10,000.');
     const result = verifyAnswer(

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { splitAnswer, stripMarkers } from '../src/answer';
+import { locateQuote, splitAnswer, stripMarkers } from '../src/answer';
 import { isRefusal, REFUSAL_SENTENCE } from '../src/api';
 
 describe('splitAnswer', () => {
@@ -48,6 +48,28 @@ describe('splitAnswer', () => {
         .join(''),
     ).toBe(stripMarkers(text));
     expect(stripMarkers(text)).toBe('Deductible 2,500. Limit 10,000.\n- Item');
+  });
+});
+
+describe('locateQuote', () => {
+  it('finds a quote whose line breaks became spaces', () => {
+    const text = 'Intro.\nRevenue grew 9 percent, which now makes up\n17 percent of sales. More.';
+    const at = locateQuote(text, 'Revenue grew 9 percent, which now makes up 17 percent of sales.');
+    expect(at && text.slice(at.start, at.end)).toBe(
+      'Revenue grew 9 percent, which now makes up\n17 percent of sales.',
+    );
+  });
+
+  it('returns null when the quote is not there', () => {
+    expect(locateQuote('Nothing relevant here.', 'Flood deductible 2,500')).toBeNull();
+  });
+
+  it('treats regex characters in the quote literally', () => {
+    const text = 'Fees (incl. tax) are $5.00 [per item].';
+    expect(locateQuote(text, 'Fees (incl. tax) are $5.00 [per item].')).toEqual({
+      start: 0,
+      end: text.length,
+    });
   });
 });
 
