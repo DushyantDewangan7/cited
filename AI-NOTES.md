@@ -125,6 +125,19 @@ Generated test report: a prose page and a segment-results table drawn as positio
   years, dates, and copy counters such as " (1)". Counters and dates are read on the raw name,
   because without its punctuation "Report (1)" looks like "Chapter 1". A bare number stays part
   of the name, and the tests now include numbered series.
+- **The fix for numbered names dropped real dates and missed other marks.** Rewriting the matcher
+  above, the AI listed the marks it could think of, and every test case was one it had thought
+  of, so the tests passed. Independent testers working through real naming conventions caught
+  it. The old catch-all number rule had matched school and fiscal years ("Handbook 2024-25"),
+  two-digit years ("15.01.26") and dates with no separators ("20250301"); the list dropped them.
+  It also missed marks at the start ("2025 Benefits Guide", "Copy of"), "v.2", "Ver.2", "Rev A",
+  "Revision 2" and "11th Edition". And the note above that a bare number stays part of the name
+  was not true: "Notice 2024-05" still read as May 2024, and "Invoice #2001" as a year. Now
+  those marks are stripped, a range counts only when its second year follows the first, and a
+  number after "#" or "No." is never a year. A year and month alone stays in the name, because
+  it numbers documents as often as it dates them, so "Statement 2025-03" and "2025-04" are no
+  longer offered as versions. A four-digit number from 1900 to 2099 still reads as a year: the
+  name can't tell "Invoice 2001" from "Policy 2026", and a test now says so.
 
 ## 2026-12-11: the M5-M6 review, by a fresh model with probe tests
 
