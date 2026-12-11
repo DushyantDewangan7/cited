@@ -27,12 +27,20 @@ export async function runMigrations(
     await client.query('select pg_advisory_lock($1)', [LOCK_ID]);
     const password = client.escapeLiteral(decodeURIComponent(app.password));
     const role = await client.query('select 1 from pg_roles where rolname = $1', [APP_ROLE]);
-    const attrs = 'login nosuperuser nobypassrls nocreatedb nocreaterole';
+    // Only a superuser may name SUPERUSER in ALTER ROLE, and a hosted database's owner (Neon's)
+    // is none: attributes are set when the role is created, and checked on every run after.
     await client.query(
       role.rowCount === 0
-        ? `create role ${APP_ROLE} ${attrs} password ${password}`
-        : `alter role ${APP_ROLE} ${attrs} password ${password}`,
+        ? `create role ${APP_ROLE} login nosuperuser nobypassrls nocreatedb nocreaterole password ${password}`
+        : `alter role ${APP_ROLE} with login password ${password}`,
     );
+    const granted = await client.query<{ rolsuper: boolean; rolbypassrls: boolean }>(
+      'select rolsuper, rolbypassrls from pg_roles where rolname = $1',
+      [APP_ROLE],
+    );
+    if (granted.rows.some((r) => r.rolsuper || r.rolbypassrls)) {
+      throw new Error(`${APP_ROLE} must not be a superuser or bypass row-level security`);
+    }
     const database = decodeURIComponent(new URL(ownerUrl).pathname.slice(1));
     await client.query(
       `grant connect on database ${client.escapeIdentifier(database)} to ${APP_ROLE}`,

@@ -2,6 +2,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { and, eq, gt } from 'drizzle-orm';
 import type { Db } from '../db/client';
 import { sessions, users } from '../db/schema';
+import { readAgainIfLost } from '../db/withUser';
 
 export const SESSION_COOKIE = 'cited_session';
 
@@ -25,12 +26,15 @@ export async function findSessionUser(
   db: Db,
   token: string,
 ): Promise<{ id: string; email: string } | null> {
-  const [row] = await db
-    .select({ id: users.id, email: users.email })
-    .from(sessions)
-    .innerJoin(users, eq(users.id, sessions.userId))
-    .where(and(eq(sessions.tokenHash, hashToken(token)), gt(sessions.expiresAt, new Date())))
-    .limit(1);
+  // The first query after the database slept; its connection may have been closed under it.
+  const [row] = await readAgainIfLost(() =>
+    db
+      .select({ id: users.id, email: users.email })
+      .from(sessions)
+      .innerJoin(users, eq(users.id, sessions.userId))
+      .where(and(eq(sessions.tokenHash, hashToken(token)), gt(sessions.expiresAt, new Date())))
+      .limit(1),
+  );
   return row ?? null;
 }
 
