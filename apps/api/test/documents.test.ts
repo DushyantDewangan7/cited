@@ -54,6 +54,33 @@ describe('documents API', () => {
     expect((file.body as Buffer).equals(pdf)).toBe(true);
   });
 
+  it('answers 404, not a broken connection, when the stored file has gone missing', async () => {
+    const { app, deps } = await appWithStore();
+    const { agent, userId } = await signedIn(app, 'a@example.com');
+    const up = await agent.post('/documents').attach('file', await makePdf([['Hi']]), 'a.pdf');
+    await deps.store.removeVersion(userId, up.body.version.id);
+    const res = await agent.get(
+      `/documents/${up.body.document.id}/versions/${up.body.version.id}/file`,
+    );
+    expect(res.status).toBe(404);
+    expect(res.body.error).toBe('file_missing');
+  });
+
+  it('rejects malformed uploads as bad requests, not server errors', async () => {
+    const { app } = await appWithStore();
+    const { agent } = await signedIn(app, 'a@example.com');
+    const pdf = await makePdf([['Hi']]);
+    const two = await agent
+      .post('/documents')
+      .attach('file', pdf, 'a.pdf')
+      .attach('file', pdf, 'b.pdf');
+    expect(two.status).toBe(400);
+    expect(two.body.error).toBe('invalid_upload');
+    const wrongField = await agent.post('/documents').attach('document', pdf, 'a.pdf');
+    expect(wrongField.status).toBe(400);
+    expect(wrongField.body.error).toBe('invalid_upload');
+  });
+
   it('keeps non-ASCII file names intact', async () => {
     const { app } = await appWithStore();
     const { agent } = await signedIn(app, 'a@example.com');

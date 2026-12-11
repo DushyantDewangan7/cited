@@ -69,6 +69,11 @@ export function documentsRouter(deps: AppDeps): Router {
         );
         return;
       }
+      // Several files, a wrong field name, too many fields: the request is malformed.
+      if (err instanceof multer.MulterError) {
+        next(new HttpError(400, 'invalid_upload', 'Upload one file at a time.'));
+        return;
+      }
       next(err);
     });
   };
@@ -168,6 +173,16 @@ export function documentsRouter(deps: AppDeps): Router {
     const versionId = idParam(req.params.versionId);
     const version = await withUser(db, userId, (tx) => getVersion(tx, id, versionId));
     if (!version) throw new HttpError(404, 'not_found');
+    // Checked before any header is sent: a missing file is a clear 404, not a dropped connection.
+    const size = await store.size(userId, versionId);
+    if (size === null) {
+      throw new HttpError(
+        404,
+        'file_missing',
+        'This file is missing from storage. Upload it again.',
+      );
+    }
+    res.setHeader('Content-Length', String(size));
     const inline =
       version.mimeType.startsWith('application/pdf') || version.mimeType.startsWith('text/');
     res.setHeader('Content-Type', version.mimeType);

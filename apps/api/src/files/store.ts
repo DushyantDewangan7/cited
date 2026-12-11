@@ -1,5 +1,5 @@
 import { createReadStream } from 'node:fs';
-import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import type { Readable } from 'node:stream';
 
@@ -8,6 +8,8 @@ export interface FileStore {
   save(userId: string, versionId: string, data: Buffer): Promise<void>;
   read(userId: string, versionId: string): Promise<Buffer>;
   stream(userId: string, versionId: string): Readable;
+  /** The file's size in bytes, or null when it isn't there. */
+  size(userId: string, versionId: string): Promise<number | null>;
   removeVersion(userId: string, versionId: string): Promise<void>;
   removeUser(userId: string): Promise<void>;
 }
@@ -39,6 +41,14 @@ export function createDiskStore(root: string): FileStore {
     },
     stream(userId, versionId) {
       return createReadStream(filePath(userId, versionId));
+    },
+    async size(userId, versionId) {
+      try {
+        return (await stat(filePath(userId, versionId))).size;
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code === 'ENOENT') return null;
+        throw err;
+      }
     },
     async removeVersion(userId, versionId) {
       await rm(filePath(userId, versionId), { force: true });
