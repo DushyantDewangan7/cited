@@ -187,6 +187,7 @@ pre{margin:0;background:var(--card);box-shadow:inset 0 0 0 1px var(--line);borde
   <h1>Build plan: chat with your documents</h1>
   <p class="lede">Your plan picks the right things to build. Several details would fail when ViralLens tests the app, and the worst is the calendar: its last day lands after the deadline. Below is the corrected plan: architecture, schedule, what only you can do, and the decisions I need before writing code.</p>
   <p class="note">Approved Friday 11 December at about 01:40 IST, with hosting moved to AWS. Building has started.</p>
+  <p class="note">Changed since approval (reasons in README.md): answers, page transcription and document overviews run on Google Gemini, with GLM as a fallback, instead of Claude, because those were the keys available; transcription stops at 40 pages per document to stay inside Gemini's free tier; deployment is an AWS CloudShell script rather than a CI pipeline.</p>
  </div>
  <div class="figs">
   <a class="fg hot" href="#review"><b>9</b><span>fixes to your plan; 5 would fail a reviewer's test</span></a>
