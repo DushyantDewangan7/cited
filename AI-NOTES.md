@@ -234,3 +234,33 @@ month" isn't "one year". Across the same 48 captured answers:
 The 3 still flagged are one list item ("vandalism ... if the dwelling has been vacant for more
 than 60 consecutive days"). Its "we do not cover" lead-in sits in an earlier passage, so no
 quote in the cited passage says "not covered".
+
+## 2026-12-11: the serverless review, before the first deploy
+
+Four fresh reviewers each read the AI's serverless change through one lens: security, cost,
+correctness, operations. A skeptic re-checked every serious finding. What they caught before any
+of it ran on AWS:
+
+- **The API would have gone down on its second cold start.** Every Lambda start ran the
+  migrations as Neon's owner, and they re-ran `ALTER ROLE app_user ... NOSUPERUSER`. Postgres
+  lets only a superuser name that attribute, and Neon's owner isn't one. The tests always
+  migrated as the `postgres` superuser, so they never saw it. Now the attributes are set only
+  when the role is created and checked on every run after, with a test that migrates twice as a
+  non-superuser owner. Migrations also run once per deploy, and the owner's credentials are no
+  longer in the functions at all.
+- **A warm Lambda would crash after Neon slept.** Neon closes idle connections after five
+  minutes, and the pool had no `error` listener, so Node exited. It now logs and drops the dead
+  connection, and the first query after a sleep retries once, only when nothing has run on
+  that connection yet.
+- **The rate limit on sign-in was per instance, and anyone could choose their own address.**
+  Counts lived in each Lambda's memory, and a direct call to the public function URL set its own
+  `X-Forwarded-For`. Now the count is in Postgres, and the API answers only the web app's
+  proxy, which sends a secret. A test sends 21 sign-ins split across two app instances.
+- **"Single-use" upload tickets weren't.** S3 doesn't track a POST policy's use, so a ticket
+  could upload twice. The daily limit was only checked when a ticket was issued, so tickets
+  could be gathered past it. Tickets are now rows used once, and the limit counts them, so
+  deleting a document no longer gives its upload back.
+- **A refused file delete was never retried on Lambda.** The retrying sweep ran only in the local
+  worker's timer, and an S3 batch delete reports refused keys inside a 200 response that the
+  code didn't read. The Lambda worker now sweeps first on every run, a delete that left files
+  behind starts it, and refused keys fail the removal so the record stays for the retry.
