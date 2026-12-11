@@ -3,6 +3,8 @@
 # Store, and rebuilds only when the code or the settings changed. Old containers keep serving
 # while new images build.
 set -euo pipefail
+# systemd services get a minimal PATH; the AWS CLI is a snap.
+export PATH="$PATH:/snap/bin"
 exec 9>/var/lock/cited-update.lock
 flock -n 9 || exit 0
 cd /opt/cited

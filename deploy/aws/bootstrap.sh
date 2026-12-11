@@ -14,6 +14,7 @@ if ! swapon --show | grep -q /swapfile; then
 fi
 
 command -v docker >/dev/null || curl -fsSL https://get.docker.com | sh
+snap wait system seed.loaded
 command -v aws >/dev/null || snap install aws-cli --classic
 
 install -m 755 /opt/cited/deploy/aws/update.sh /usr/local/bin/cited-update
