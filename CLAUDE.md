@@ -27,6 +27,7 @@ from their own documents, with exact-quote citations, or the app refuses.
    filter by user in JavaScript after fetching.
 2. Anything the caller doesn't own returns 404, never 403: a 403 confirms the thing exists.
 3. Never log document text, passages, questions or answers. Log ids, counts and timings.
+   Log errors through `describeError()`: Drizzle error messages include query parameters.
 4. Caches are keyed by user. A shared content-hash cache tells one user what another uploaded.
 5. Never threshold on rank-fusion (RRF) scores; they only order results. The refusal gate reads
    cosine similarity.

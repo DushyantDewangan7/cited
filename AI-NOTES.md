@@ -62,3 +62,11 @@ caught these. Each became a rule in `CLAUDE.md`.
 - **Drizzle wraps driver errors.** A test expected the row-level-security message on the thrown
   error; Drizzle 0.45 puts Postgres' message on `error.cause`. The behaviour was right, the test's
   reading of it was wrong; the test now asserts on the cause.
+- **Error logs would have carried document text.** The AI's error handler logged the first 200
+  characters of `err.message`, with a comment claiming that was safe because "pg error details
+  can carry parameter values". It looked careful. But Drizzle wraps driver errors as
+  `Failed query: <sql>\nparams: <values>`, and for a chunk insert the values are the document's
+  text. No test covered it; a live upload on the dev server failed (a missing migration), and the
+  log line printed the query. Fixed with `describeError()`, which keeps only the database's own
+  code and message, plus a test that fails if a parameter value reaches the log. CLAUDE.md
+  rule 3 now names this case.

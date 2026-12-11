@@ -58,6 +58,7 @@ export const documentVersions = pgTable('document_versions', {
   summary: text('summary'),
   topics: jsonb('topics').$type<string[]>(),
   suggestedQuestions: jsonb('suggested_questions').$type<string[]>(),
+  embeddingModel: text('embedding_model'),
   createdAt: createdAt(),
   readyAt: timestamp('ready_at', { withTimezone: true }),
 });

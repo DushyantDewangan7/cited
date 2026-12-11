@@ -1,4 +1,5 @@
 import type { ErrorRequestHandler, RequestHandler } from 'express';
+import { describeError } from '../lib/describeError';
 import { log } from '../lib/log';
 
 /** An error the client is meant to see: `{ error: code, message?, ...extra }` with this status. */
@@ -39,12 +40,10 @@ export const errorHandler: ErrorRequestHandler = (err, req, res, _next) => {
     res.status(400).json({ error: 'invalid_json' });
     return;
   }
-  // Message only: pg error details can carry parameter values.
   log.error('request_failed', {
     method: req.method,
     route: req.route?.path ?? null,
-    error: (err as Error)?.name ?? 'Error',
-    message: (err as Error)?.message?.slice(0, 200) ?? null,
+    ...describeError(err),
   });
   res.status(500).json({ error: 'internal' });
 };
