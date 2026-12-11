@@ -55,8 +55,8 @@ caught these. Each became a rule in `CLAUDE.md`.
 ## 2026-12-11: smaller slips caught by tests during the build
 
 - **`cookie` v2 API.** The AI wrote `import { parse } from 'cookie'`, the long-standing API. The
-  installed v2 renamed it `parseCookie`. Typecheck didn't flag it (the import resolved to
-  `undefined` under the test transform); the sign-out test returned 500 and the logged error
+  installed v2 renamed it `parseCookie`. The test run came before typecheck: the import resolved
+  to `undefined` under the test transform, the sign-out test returned 500, and the logged error
   named the call. Lesson: after installing a dependency, check its current exports rather than
   writing from memory.
 - **Drizzle wraps driver errors.** A test expected the row-level-security message on the thrown

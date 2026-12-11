@@ -1,0 +1,113 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "shadcn/tailwind.css";
+
+/*
+  Cited's visual system.
+  Two voices: the interface speaks in Instrument Sans; your documents speak in Source Serif.
+  Highlighter yellow means exactly one thing: "this came from your document".
+  Blue-black ink on white paper, laid on a cool grey desk.
+*/
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --font-sans: var(--font-instrument);
+  --font-serif: var(--font-source-serif);
+  --font-heading: var(--font-instrument);
+  --color-ring: var(--ring);
+  --color-input: var(--input);
+  --color-border: var(--border);
+  --color-destructive: var(--destructive);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-accent: var(--accent);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-muted: var(--muted);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-secondary: var(--secondary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-primary: var(--primary);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-popover: var(--popover);
+  --color-card-foreground: var(--card-foreground);
+  --color-card: var(--card);
+  --color-desk: var(--desk);
+  --color-highlight: var(--highlight);
+  --color-highlight-strong: var(--highlight-strong);
+  --color-ink-soft: var(--ink-soft);
+  --radius-sm: calc(var(--radius) * 0.6);
+  --radius-md: calc(var(--radius) * 0.8);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) * 1.4);
+  --radius-2xl: calc(var(--radius) * 1.8);
+  --radius-3xl: calc(var(--radius) * 2.2);
+  --radius-4xl: calc(var(--radius) * 2.6);
+}
+
+:root {
+  --desk: #e7eae7;
+  --background: #ffffff;
+  --foreground: #1b2433;
+  --ink-soft: #4d5869;
+  --card: #ffffff;
+  --card-foreground: #1b2433;
+  --popover: #ffffff;
+  --popover-foreground: #1b2433;
+  --primary: #1b2433;
+  --primary-foreground: #ffffff;
+  --secondary: #eef1ee;
+  --secondary-foreground: #1b2433;
+  --muted: #f2f4f2;
+  --muted-foreground: #556072;
+  --accent: #eef1ee;
+  --accent-foreground: #1b2433;
+  --destructive: #b42318;
+  --border: #d8ddd8;
+  --input: #c6cdc7;
+  --ring: #3557a8;
+  --highlight: #ffe45c;
+  --highlight-strong: #f5cf00;
+  --radius: 0.5rem;
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+  html {
+    @apply font-sans;
+    text-rendering: optimizeLegibility;
+  }
+  body {
+    @apply bg-desk text-foreground;
+  }
+  ::selection {
+    background: var(--highlight);
+    color: var(--foreground);
+  }
+}
+
+/* A quoted span from a document: the highlighter stroke, slightly ragged like a real marker. */
+.highlight-mark {
+  background: linear-gradient(
+    104deg,
+    transparent 0.2em,
+    var(--highlight) 0.25em,
+    var(--highlight) calc(100% - 0.25em),
+    transparent calc(100% - 0.2em)
+  );
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+  padding: 0.05em 0.3em;
+  margin: 0 -0.15em;
+  border-radius: 0.2em;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
